@@ -1,0 +1,94 @@
+// Run the same BOOT/UI controller with the public SDK types and a fake transport.
+#include "Session.hpp"
+#include <cassert>
+#include <cstring>
+
+using screen::Mode;
+namespace {
+live_esp32_status_t state{};
+live_transcript_t text{};
+bool attached = false, quiet = false, sdk_muted = false;
+int starts = 0, checks = 0, stops = 0;
+}
+namespace audio {
+bool ready() { return attached; }
+void mute(bool value) { quiet = value; }
+}
+extern "C" {
+void live_esp32_status(live_esp32_status_t *s) { *s = state; }
+void live_esp32_transcripts(live_transcript_t *t) { *t = text; }
+esp_err_t live_esp32_start() { ++starts; return ESP_OK; }
+esp_err_t live_esp32_audio_test() { ++checks; return ESP_OK; }
+void live_esp32_stop() { ++stops; }
+void live_esp32_mute(bool on) { sdk_muted = on; }
+}
+
+int main() {
+    Session s;
+    assert(s.view(0).mode == Mode::Setup);
+    s.update(Press::Tap, 0);
+    assert(s.view(0).mode == Mode::Demo && !starts);
+    attached = true;
+    s.update(Press::Hold, 100);
+    assert(s.view(100).mode == Mode::Check && checks==1 && !starts);
+    state.busy = true;
+    s.update(Press::None, 500);
+    state.busy = false;
+    std::strcpy(state.status,"Opus/I2S complete: 500Hz mic RMS quiet=0.0 tone=2.0");
+    s.update(Press::None, 3100);
+    assert(s.view(3100).mode == Mode::Checked && quiet && !starts);
+    s.configured = true;
+    s.update(Press::Tap, 13000);
+    assert(s.view(13000).mode == Mode::Wifi && !starts);
+    s.online = true;
+    s.update(Press::Tap, 13100);
+    assert(s.view(13100).mode == Mode::Clock && !starts);
+    s.timed = true;
+    attached = false;
+    s.update(Press::Tap, 13200);
+    assert(s.view(13200).mode == Mode::Usb && !starts);
+    attached = true;
+    s.update(Press::None, 13300);
+    assert(s.view(13300).mode == Mode::Ready && !starts);
+    s.update(Press::Tap, 13400);
+    assert(s.view(13400).mode == Mode::Starting && starts==1);
+    state.busy = state.active = state.standby = true;
+    s.update(Press::None, 13500);
+    assert(s.view(13500).mode == Mode::Standby && !quiet);
+    state.standby = false;
+    state.transcript_has_text = true;
+    text.count = 2;
+    text.last_speaker = text.blocks[0].speaker = LIVE_SPEAKER_ASSISTANT;
+    text.blocks[1].speaker = LIVE_SPEAKER_USER;
+    std::strcpy(text.blocks[0].text, "Última palabra");
+    s.update(Press::None, 14000);
+    auto v = s.view(14000);
+    assert(v.mode == Mode::Live && v.assistant && !std::strcmp(v.caption,"Última palabra"));
+    s.update(Press::Tap, 15000);
+    assert(s.view(15000).mode == Mode::Muted && sdk_muted && quiet);
+    s.update(Press::Tap, 16000);
+    assert(!sdk_muted && !quiet);
+    ++s.losses; // Wi-Fi loss and recovery inside one display refresh
+    s.update(Press::None, 16100);
+    assert(s.view(16100).mode == Mode::Stopping && quiet && stops==1);
+    state = {};
+    s.update(Press::None, 17100);
+    assert(s.view(17100).mode==Mode::Ended);
+    assert(std::strstr(s.view(17100).detail,"unconfirmed"));
+    s.update(Press::None, 28000);
+    assert(starts==1 && s.view(28000).mode == Mode::Ready);
+
+    for (int why=0; why<3; ++why) {
+        attached = true;
+        s.update(Press::Tap, 30000);
+        state.busy = true;
+        if (why==0) attached = false;
+        s.update(why==1 ? Press::Hold : Press::None, why==2 ? 330000 : 31000);
+        assert(quiet && s.stopping && stops == 2+why);
+        state = {};
+        state.finalized = true;
+        s.update(Press::None, 331000);
+        assert(!s.running && s.view(331000).mode==Mode::Ended);
+        assert(std::strstr(s.view(331000).detail,"confirmed the session"));
+    }
+}

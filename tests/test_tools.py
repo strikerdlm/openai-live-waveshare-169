@@ -1,0 +1,154 @@
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import bridge
+import provision
+
+# Deliberately synthetic. Never read environment credentials or a local device.
+KEY = "sk-" + "fixture-only-169"
+SSID = 'Lab, "á"'
+PASS = 'sample-"with,comma"'
+
+
+class Audio(unittest.TestCase):
+    def test_cpp_python_framing(self):
+        data = bytes(i % 256 for i in range(960))
+        fixture = (ROOT / "build-host" / "packet.bin").read_bytes()
+        self.assertEqual(bridge.packet(b"M", 3, data), fixture)
+        d = bridge.Decoder()
+        self.assertEqual(list(d.feed(fixture)), [(b"M", 3, data)])
+
+    def test_bad_frames_recover(self):
+        decoder = bridge.Decoder()
+        correct = bridge.packet(b"S", 42, b"\x00\xff"*480)
+        bad = correct[:-1] + bytes([correct[-1] ^ 1])
+        source = b"PL1X\xff\xff\xff"
+        source += b"noise" + bad + correct[:20] + correct + bridge.packet(b"H", 0)
+        data = []
+        for i in range(0, len(source), 13):
+            data.extend(decoder.feed(source[i:i+13]))
+            self.assertLess(len(decoder.buffer), 970)
+        self.assertEqual(data, [(b"S", 42, b"\x00\xff"*480), (b"H", 0, b"")])
+        for kind, n in [(b"H", 1), (b"S", 1), (b"S", 962), (b"M", 10), (b"X", 0)]:
+            with self.assertRaises(ValueError):
+                bridge.packet(kind, 0, b" " * n)
+
+    def test_mic_lifecycle_and_playback(self):
+        for rate in (24000, 48000):
+            sound = Mock()
+            b = bridge.Bridge(sound, rate)
+            b.control(0, bridge.IDLE, 0)
+            sound.RawInputStream.assert_not_called()
+            b.control(10, bridge.CAPTURE, 1)
+            sound.RawInputStream.return_value.start.assert_called_once()
+            raw = struct.pack("<hh", -32768, 32767) * 240
+            source = raw if rate == 24000 else bridge.upsample(raw)
+            for _ in range(12):
+                b.capture(source, rate//50)
+            self.assertEqual(len(b.inputs), 4)
+            self.assertEqual(b.read_mic(), bridge.packet(b"M", 10, raw))
+            b.control(11, bridge.MUTED, 2)
+            sound.RawInputStream.return_value.close.assert_called_once()
+            b.capture(source, rate//50)
+            self.assertEqual(b.read_mic(), b"")
+            b.speaker_packet(10, raw)
+            self.assertFalse(b.outputs)
+            b.speaker_packet(11, raw)
+            buf = bytearray(len(source))
+            b.play(buf, rate//50)
+            self.assertEqual(buf, source)
+            b.play(buf, rate//50)
+            self.assertEqual(buf, bytes(len(source)))
+            b.control(12, bridge.CAPTURE, 3)
+            self.assertFalse(b.inputs)
+            b.expire(4.1)
+            self.assertEqual(b.state, bridge.IDLE)
+            self.assertIsNone(b.mic)
+            self.assertIsNone(b.speaker)
+
+    def test_partial_audio_blocks(self):
+        b = bridge.Bridge(Mock(), 24000)
+        b.control(1, bridge.CAPTURE, 0)
+        b.speaker_packet(1, b"a"*240)
+        b.speaker_packet(1, b"b"*960)
+        buf = bytearray(960)
+        b.play(buf, 480)
+        self.assertEqual(buf, b"a"*240+b"b"*720)
+        b.play(buf, 480)
+        self.assertEqual(buf, b"b"*240+bytes(720))
+        for _ in range(10):
+            b.speaker_packet(1, b"b"*960)
+        self.assertEqual(len(b.outputs), 6*960)
+        b.control(2, bridge.IDLE, 1)
+        self.assertFalse(b.outputs)
+
+    def test_full_duplex_fixture(self):
+        b = bridge.Bridge(Mock(), 48000)
+        b.control(1, bridge.CAPTURE, 0)
+        decoder = bridge.Decoder()
+        for i in range(150):
+            pcm = struct.pack("<h", i*100-5000) * 480
+            b.capture(bridge.upsample(pcm), 960)
+            (kind, epoch, data), = decoder.feed(b.read_mic())
+            self.assertEqual((kind, epoch, data), (b"M", 1, pcm))
+            b.speaker_packet(epoch, data)
+            buf = bytearray(1920)
+            b.play(buf, 960)
+            self.assertEqual(bridge.downsample(buf), pcm)
+        b.control(2, bridge.IDLE, 3)
+
+
+class Provisioning(unittest.TestCase):
+    def test_private_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for route in ("usb", "i2s"):
+                path = Path(tmp)/f"{route}.bin"
+                provision.generate(path, KEY, SSID, PASS, route)
+                content = path.read_bytes()
+                self.assertEqual(len(content), 0x6000)
+                if os.name != "nt":
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                for value in ("pocket", "api_key", "ssid", "password", "i2s", KEY, SSID, PASS):
+                    self.assertIn(value.encode()+b"\x00", content)
+                self.assertEqual(content[content.index(b"i2s\x00")+16], int(route == "i2s"))
+                if os.getenv("IDF_PATH"):
+                    checker = (Path(os.environ["IDF_PATH"]) / "components/nvs_flash"
+                               / "nvs_partition_tool/nvs_tool.py")
+                    check = subprocess.run([sys.executable, str(checker), "-d", "none", "-i", str(path)],
+                                           capture_output=True, text=True)
+                    self.assertEqual(check.returncode, 0, check.stderr)
+                    self.assertNotIn("error", check.stdout.lower())
+                with self.assertRaises(FileExistsError):
+                    provision.generate(path, KEY, SSID, PASS, route)
+            self.assertEqual(len(list(Path(tmp).iterdir())), 2)
+
+    def test_reject_invalid(self):
+        with self.assertRaises(ValueError):
+            provision.generate(ROOT/"local.bin", KEY, SSID, PASS, "usb")
+        for args in [(KEY+"\r", SSID, PASS, "usb"), (KEY, "á"*17, PASS, "usb"),
+                     (KEY, SSID, "short", "usb"), (KEY, SSID, PASS+"\x00", "i2s"),
+                     (KEY, SSID, PASS, "bt"), ("", SSID, PASS, "usb")]:
+            with self.assertRaises(ValueError):
+                provision.validate(*args)
+
+    def test_partition_bounds(self):
+        rows = [row.split(",") for row in (ROOT/"partitions.csv").read_text().splitlines()
+                if row and not row.startswith("#")]
+        end = 0x9000
+        for name, _, _, start, size in rows:
+            self.assertEqual(int(start, 0), end)
+            end += int(size, 0)
+            self.assertLessEqual(end, 16*1024*1024)
+        self.assertEqual((name, int(start, 0), int(size, 0)), ("credentials", 0x810000, provision.SIZE))
+
+
+if __name__ == "__main__":
+    unittest.main()

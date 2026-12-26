@@ -1,0 +1,68 @@
+# Pocket Live
+
+An experimental OpenAI Live voice client for the **Waveshare ESP32-S3-LCD-1.69** (non-touch, SKU 27932). The ESP32 connects to OpenAI over Wi-Fi and handles WebRTC, Opus, captions and the BOOT button. The computer can supply microphone and speaker audio over USB. For standalone voice, connect an external I²S mic and amplifier instead.
+
+![Three native 240 by 280 frame buffers showing Ready, Live with a Spanish caption, and Muted](preview.png)
+
+These are output from the firmware renderer on a host. The board, USB timing, audio levels and live API session still need a bench test.
+
+## Choose an audio path
+
+The [board overview](https://docs.waveshare.com/ESP32-S3-LCD-1.69) and [schematics](https://docs.waveshare.com/ESP32-S3-LCD-1.69/Resources-And-Documents) show a buzzer but no microphone or speech playback hardware.
+
+| Path | Equipment | What it does |
+| --- | --- | --- |
+| Screen demo | Board and USB power | Boots without credentials. Tap BOOT for a sample caption. No Wi-Fi or API call. |
+| USB audio (default) | USB data cable and a computer with a headset | The local [bridge](tools/bridge.py) exchanges PCM over USB Serial/JTAG. It never receives the API key. |
+| I²S audio | [Wired INMP441, MAX98357A and speaker](docs/hardware.md) | The ESP32 handles audio directly. The first build targets USB power on both board revisions. |
+
+## Build and test without a device
+
+Clone with the pinned [OpenAI Live SDK](https://github.com/openai/openai-live-esp32/tree/4d7aacd963479d09f14b685946e8e4d0c42b8fa2) submodule. The SDK is experimental. This project uses ESP-IDF 5.5.6.
+
+```sh
+git clone --recurse-submodules https://github.com/strikerdlm/openai-live-waveshare-169.git
+cd openai-live-waveshare-169
+```
+
+**Windows with Docker Desktop** — run these two commands in PowerShell. The container reads the checkout, normalizes the SDK patch line endings in a temporary copy, and exports a credential-free build. No device access is needed.
+
+```powershell
+$dest = New-Item -ItemType Directory -Force -Path build-verified
+docker run --rm --mount "type=bind,source=$PWD,target=/src,readonly" --mount "type=bind,source=$($dest.FullName),target=/out" espressif/idf:v5.5.6 bash /src/tools/container.sh
+```
+
+**Linux with ESP-IDF activated** — use a clean LF checkout and Python 3.12 in the ESP-IDF environment.
+
+```sh
+python -m pip install idf-component-manager==2.5.2 esp-idf-nvs-partition-gen==0.1.9
+bash tools/check.sh
+bash tools/build.sh
+python tools/bundle.py build-verified
+```
+
+The first run downloads pinned dependencies. The output contains a bootloader, partition table, application, flash arguments and SHA-256 checksums. The [test guide](docs/testing.md) explains what is covered and how to repeat the checks. No test requires an API key.
+
+## Using a personal API key later
+
+Use this only on a device and computer you control. [OpenAI recommends keeping keys off client devices](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety). This bench design stores your key and Wi-Fi credentials in a **separate, unencrypted NVS partition**. Anyone with flash access may recover them. Use a dedicated, revocable project key with limited permissions, set usage alerts and rotate it if the device or file leaves your control. Keep the private image out of Git, CI, cloud sync and messages. For distribution, use an authenticated signaling service through the SDK's `exchange_sdp` callback.
+
+The [provisioning and first-boot guide](docs/first-boot.md) covers private setup, flash offsets, the USB bridge, and key rotation. The public build contains no configured key. Generating an image and flashing the device are separate actions.
+
+## One-button controls
+
+| State | Tap BOOT | Hold BOOT for 0.9 s |
+| --- | --- | --- |
+| Unprovisioned | Toggle caption demo | Run the local sound check if the USB bridge is present |
+| Ready | Start a Live call | Run a local mic and tone check |
+| Connecting to Live | No action | Cancel |
+| Active or standby | Mute or unmute | End the call |
+| Sound check | No action | Stop |
+
+Release BOOT before reset. Idle never starts a call automatically. During **Standby** the microphone continues streaming for speech wake. Mute gates mic samples locally and tells the SDK to mute. End requests a graceful close. Wi-Fi loss, USB heartbeat loss in USB mode, or five minutes from start also trigger a stop. Reconnection requires a fresh tap.
+
+The [Live API](https://developers.openai.com/api/docs/guides/live) and delegated Responses requests may incur charges. The defaults in [App.cpp](main/App.cpp) match the pinned SDK's `gpt-live-1.2` and `gpt-6-luna`. Availability depends on your project. Camera, instant connect, web search and automatic paid calls are disabled.
+
+## License
+
+Apache-2.0 for this application. See [NOTICE](NOTICE), [SDK notices](https://github.com/openai/openai-live-esp32/blob/4d7aacd963479d09f14b685946e8e4d0c42b8fa2/THIRD_PARTY_NOTICES.md) and [font attribution](https://github.com/openai/openai-live-esp32/blob/4d7aacd963479d09f14b685946e8e4d0c42b8fa2/examples/common/fonts/NOTICE). Independent community project.

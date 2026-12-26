@@ -1,0 +1,28 @@
+#pragma once
+
+#include <cstdint>
+
+namespace screen {
+constexpr int width = 240, height = 280, gap = 20;
+using Pixel = uint16_t; // Native RGB565. Swap to MSB-first at the panel boundary.
+constexpr Pixel rgb(unsigned r, unsigned g, unsigned b) {
+    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+}
+
+enum class Mode { Setup, Demo, Wifi, Clock, Usb, Ready, Starting, Standby, Live,
+                  Muted, Stopping, Ended, Error, Check, Checked };
+struct View {
+    Mode mode = Mode::Setup;
+    bool wifi = false;
+    bool i2s = false;
+    unsigned seconds = 0;
+    unsigned level = 0; // 0..32768
+    const char *caption = "";
+    bool assistant = false;
+    const char *detail = "";
+};
+
+void render(Pixel *pixels, const View &view);
+void init();
+void present(const View &view);
+} // namespace screen

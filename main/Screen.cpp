@@ -1,0 +1,182 @@
+#include "Screen.hpp"
+#include <algorithm>
+#include <cassert>
+#include <cstdio>
+#include <cstring>
+
+namespace screen {
+namespace {
+struct Glyph {
+    uint16_t index;
+    uint8_t advance, w, h;
+    int8_t dx, dy;
+};
+struct Font { const uint8_t *data; const Glyph *glyphs; };
+#include "font_data.hpp"
+
+constexpr Pixel bg = rgb(10, 16, 26), white = rgb(243, 247, 255);
+constexpr Pixel gray = rgb(161, 181, 202), mint = rgb(74, 236, 196);
+constexpr Pixel blue = rgb(126, 174, 255), yellow = rgb(255, 197, 99);
+constexpr Pixel coral = rgb(255, 127, 122), line = rgb(39, 54, 71);
+
+Pixel blend(Pixel a, Pixel b, int t) {
+    auto channel = [=](int shift, int mask) {
+        return (((((a >> shift) & mask) * (15 - t) + ((b >> shift) & mask) * t)
+                + 7) / 15) << shift;
+    };
+    return channel(11, 31) | channel(5, 63) | channel(0, 31);
+}
+
+// Read one scalar. Unsupported symbols occupy one fallback glyph, never one per byte.
+int next(const char *&p) {
+    auto first = static_cast<unsigned char>(*p++);
+    if (first < 128) return first;
+    int n = first >= 0xc2 && first <= 0xdf ? 1 : first >= 0xe0 && first <= 0xef ? 2 :
+            first >= 0xf0 && first <= 0xf4 ? 3 : 0;
+    if (!n) return '?';
+    int cp = first & (0x7f >> (n+1));
+    for (int i=0; i<n; ++i) {
+        if ((*p & 0xc0) != 0x80) return '?';
+        cp = (cp << 6) | (*p++ & 63);
+    }
+    if (cp == 0x2018 || cp == 0x2019) return '\'';
+    if (cp == 0x201c || cp == 0x201d) return '"';
+    if (cp >= 0x2010 && cp <= 0x2015) return '-';
+    if (cp == 0x2026) return '.';
+    return cp;
+}
+
+const Glyph &glyph(const Font &f, int c) {
+    if (c >= 32 && c <= 126) return f.glyphs[c - 31];
+    if (c >= 160 && c < 384) return f.glyphs[c - 64];
+    return f.glyphs['?' - 31];
+}
+
+int measure(const Font &f, const char *p) {
+    int result = 0;
+    while (*p) result += glyph(f, next(p)).advance;
+    return result;
+}
+
+struct Canvas {
+    Pixel *pixels;
+    void dot(int x, int y, Pixel color) {
+        assert(x >= 0 && x < width && y >= 0 && y < height);
+        if (x >= 0 && x < width && y >= 0 && y < height)
+            pixels[y * width + x] = color;
+    }
+    void bar(int x, int center, int radius, Pixel color) {
+        for (int y=-radius; y<=radius; ++y) {
+            int half = (y == radius || y == -radius) ? 1 : 2;
+            for (int dx=-half; dx<=half; ++dx) dot(x+dx, center+y, color);
+        }
+    }
+    void text(int x, int base, const Font &f, const char *p, Pixel color,
+              const char *end=nullptr) {
+        while (*p && (!end || p < end)) {
+            const auto &g = glyph(f, next(p));
+            for (int y=0; y<g.h; ++y) {
+                for (int i=0; i<g.w; ++i) {
+                    int pos = y*g.w + i;
+                    uint8_t byte = f.data[g.index + pos/2];
+                    int alpha = pos % 2 ? byte & 15 : byte >> 4;
+                    if (alpha) dot(x+g.dx+i, base-g.h-g.dy+y, blend(bg, color, alpha));
+                }
+            }
+            x += g.advance;
+        }
+    }
+    void centered(int y, const Font &f, const char *p, Pixel color) {
+        int w = measure(f, p);
+        assert(w <= width - 24);
+        text((width-w)/2, y, f, p, color);
+    }
+    void paragraph(const char *p) {
+        // Keep the tail of an expanding caption. Store only four line spans.
+        struct Span { const char *first, *end; } rows[4]{};
+        int count = 0;
+        while (*p) {
+            while (*p && static_cast<unsigned char>(*p) <= 32) ++p;
+            if (!*p) break;
+            const char *first = p, *space = nullptr;
+            int length = 0;
+            while (*p && *p != '\n') {
+                const char *before = p;
+                int c = next(p);
+                if (c == ' ') space = before;
+                length += glyph(font18, c).advance;
+                if (length > 204) {
+                    p = space && space > first ? space : before;
+                    break;
+                }
+            }
+            rows[count++ % 4] = {first, p};
+        }
+        int start = std::max(0, count - 4);
+        for (int i=start; i<count; ++i) {
+            auto span = rows[i % 4];
+            text(18, 169 + 22*(i-start), font18, span.first, white, span.end);
+        }
+        if (count > 4) bar(9, 163, 3, gray);
+    }
+};
+
+struct Copy {
+    const char *title, *label, *body, *hint;
+    Pixel color;
+};
+
+Copy copy(const View &v) {
+    const char *route = v.i2s ? "I2S audio" : "USB audio";
+    constexpr auto controls = "Tap to mute  ·  Hold to end";
+    switch (v.mode) {
+    case Mode::Setup: return {"Setup", "Offline", "Add Wi-Fi and your API key to the private flash partition.", "Tap BOOT for demo", yellow};
+    case Mode::Demo: return {"Preview", "Sample caption", "¡Hola! I can show your conversation here, one phrase at a time.", "Tap BOOT to return", mint};
+    case Mode::Wifi: return {"Connecting", "Wi-Fi", "Looking for the saved 2.4 GHz network.", "Hold for audio check", blue};
+    case Mode::Clock: return {"Setting time", "Wi-Fi connected", "Waiting for network time. Check access to NTP.", "Hold for audio check", blue};
+    case Mode::Usb: return {"USB audio", "Connect a computer", "Run bridge.py with your board's serial port to use a headset.", "Waiting for bridge", yellow};
+    case Mode::Ready: return {"Ready", route, "Tap BOOT to start a voice session. Your mic is off.", "Hold for audio check", mint};
+    case Mode::Starting: return {"Connecting", route, "Opening a Live session. Your microphone will turn on.", "Hold to cancel", blue};
+    case Mode::Muted: return {"Muted", "Microphone off", "You can still hear the assistant.", "Tap to talk  ·  Hold to end", yellow};
+    case Mode::Stopping: return {"Ending", "Microphone off", "Waiting for the session to close.", "Please wait", gray};
+    case Mode::Ended: return {"Call ended", "Microphone off", v.detail, "Tap to start again", mint};
+    case Mode::Error: return {"Check setup", route, v.detail, "Tap to retry", coral};
+    case Mode::Check: return {"Sound check", route, "Local mic and tone test. No API request.", "Hold to stop", blue};
+    case Mode::Checked: return {"Test ended", route, v.detail, "Hold to repeat", mint};
+    case Mode::Standby: return {"Standby", "Microphone on", "Speak to resume. Audio is still streaming.", controls, mint};
+    case Mode::Live: return {"Live", "Microphone on", "Say hello to begin.", controls, v.assistant ? blue : mint};
+    }
+    return {"", "", "", "", gray};
+}
+} // namespace
+
+void render(Pixel *pixels, const View &v) {
+    std::fill_n(pixels, width * height, bg);
+    Canvas canvas{pixels};
+    const Copy c = copy(v);
+    const bool captions = (v.mode == Mode::Live || v.mode == Mode::Muted) && v.caption[0];
+    canvas.bar(25, 22, 4, mint);
+    canvas.bar(32, 22, 9, mint);
+    canvas.bar(39, 22, 6, mint);
+    canvas.text(50, 28, font16, "Pocket Live", white);
+    if (v.seconds || v.mode == Mode::Live || v.mode == Mode::Standby || v.mode == Mode::Muted) {
+        char time[8];
+        std::snprintf(time, sizeof time, "%02u:%02u", v.seconds/60 % 100, v.seconds % 60);
+        canvas.text(148, 28, font16, time, gray);
+    }
+    for (int i=0; i<3; ++i) canvas.bar(201+7*i, 26-i*2, 2+i*2, v.wifi ? mint : line);
+    canvas.centered(73, font28, c.title, white);
+    constexpr int wave[] = {1,2,3,5,4,2,4,7,9,4,3,5,9,14,8,5,11,16,12,8,4,7,11,7,5,2,4,6,3,2,1};
+    const bool quiet = v.mode == Mode::Muted || v.mode == Mode::Stopping;
+    for (int i=0; i<31; ++i) {
+        int gain = v.mode == Mode::Live || v.mode == Mode::Check ?
+            3 + std::min(v.level / 600u, 13u) : 13;
+        int radius = quiet ? 1 : 1 + gain * wave[i] / 16;
+        canvas.bar(15 + 7*i, 103, radius, blend(c.color, quiet ? c.color : blue, i/2));
+    }
+    canvas.text(18, 144, font16, captions ? (v.assistant ? "Assistant" : "You") : c.label, c.color);
+    canvas.paragraph(captions ? v.caption : c.body);
+    for (int x=19; x<=220; ++x) canvas.dot(x, 245, line);
+    canvas.centered(266, font16, c.hint, gray);
+}
+} // namespace screen

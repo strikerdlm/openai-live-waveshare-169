@@ -1,0 +1,35 @@
+name: Firmware and offline tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container: espressif/idf:v5.5.6@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Run host and synthetic provisioning tests
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          python -m pip install --disable-pip-version-check 'idf-component-manager==2.5.2'
+          bash tools/check.sh
+      - name: Build ESP32-S3 and verify the flash layout
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cp dependencies.lock /tmp/dependencies.lock
+          bash tools/build.sh
+          cmp /tmp/dependencies.lock dependencies.lock
+          python -m esptool --chip esp32s3 image_info build/pocket_live.bin
+          python tools/bundle.py build-verified

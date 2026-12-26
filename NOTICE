@@ -1,0 +1,16 @@
+Pocket Live
+Independent application for Waveshare ESP32-S3-LCD-1.69.
+
+Includes configuration adapted from OpenAI's ESP32-S3 Sonatino example
+and uses openai-live-esp32 as a pinned source dependency.
+Copyright 2026 OpenAI. Licensed under the Apache License, Version 2.0.
+The example configuration is modified for this project's board, console
+and credential partition. See sdk/NOTICE and sdk/THIRD_PARTY_NOTICES.md
+for transport, vendor and other third-party notices and licenses.
+
+Roboto Medium 2.138
+Copyright 2011 Google Inc. All Rights Reserved.
+Designed by Christian Robertson. Roboto is a trademark of Google.
+OpenAI rasterized and subset the original font under Apache-2.0.
+Pocket Live subsets and repacks those bitmap glyphs at build time.
+See sdk/examples/common/fonts/NOTICE and LICENSE in that directory.
