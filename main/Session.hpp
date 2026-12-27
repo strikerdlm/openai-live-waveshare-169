@@ -17,6 +17,7 @@ struct Session {
     bool demo = false, result = false, error = false;
     uint32_t since = 0, epoch = 0, ended = 0;
     char message[144]{};
+    const char *stop_reason = "";
 
     void start(bool check, uint32_t now) {
         audio::mute(false);
@@ -32,11 +33,13 @@ struct Session {
         }
         checking = check;
         since = now;
+        stop_reason = "";
         result = stopping = started = muted = false;
         running = true;
     }
 
-    void stop() {
+    void stop(const char *reason) {
+        stop_reason = reason;
         stopping = true;
         audio::mute(true);
         live_esp32_stop();
@@ -67,17 +70,21 @@ struct Session {
                 std::snprintf(message, sizeof message, "%s", rms ? rms : status.status);
                 error = !rms;
             } else if (status.finalized)
-                std::snprintf(message, sizeof message, "Live confirmed the session closed.");
+                std::snprintf(message, sizeof message, "%sLive confirmed the session closed.", stop_reason);
             else if (stopping)
-                std::snprintf(message, sizeof message, "Stopped locally. Server close unconfirmed.");
+                std::snprintf(message, sizeof message, "%sStopped locally. Server close unconfirmed.", stop_reason);
             else
                 std::snprintf(message, sizeof message, "%s", status.status);
             return;
         }
         if (stopping) return;
+        const bool audio_ready = audio::ready();
         if (input == Press::Hold ||
-            should_stop(now-since, online && epoch == losses, audio::ready(), checking)) {
-            stop();
+            should_stop(now-since, online && epoch == losses, audio_ready, checking)) {
+            // Latch the first cause even if connectivity recovers before closure.
+            stop(input == Press::Hold ? "BOOT held. " :
+                 !audio_ready ? "Audio lost. " :
+                 !online || epoch != losses ? "Wi-Fi lost. " : "Time limit. ");
         } else if (input == Press::Tap && status.active && !checking) {
             muted = !muted;
             audio::mute(muted);
@@ -90,7 +97,11 @@ struct Session {
         v.wifi = online;
         v.i2s = i2s;
         if (running) {
-            v.seconds = (now - since)/1000;
+            const uint32_t elapsed = now - since;
+            v.seconds = elapsed / 1000;
+            if (!checking && !stopping && elapsed < call_limit_ms &&
+                call_limit_ms - elapsed <= 30000)
+                v.ending_in = (call_limit_ms - elapsed + 999) / 1000;
             v.level = status.mic_peak;
             v.mode = stopping ? Mode::Stopping : checking ? Mode::Check :
                      !status.active ? Mode::Starting : muted ? Mode::Muted :
