@@ -61,6 +61,8 @@ The [provisioning and first-boot guide](docs/first-boot.md) covers private setup
 
 Release BOOT before reset. Idle never starts a call automatically. During **Standby** the microphone continues streaming for speech wake. Mute gates mic samples locally and tells the SDK to mute. End requests a graceful close. Wi-Fi loss, USB heartbeat loss in USB mode, or five minutes from start also trigger a stop. Reconnection requires a fresh tap.
 
+During the final 30 seconds the header switches from elapsed time to **Ends in**, including while connecting, muted or in standby. The last ten seconds appear in coral. Captions and controls stay in place. After a local stop the screen shows what triggered it (BOOT, audio loss, Wi-Fi loss or the time limit) and whether Live confirmed closure. The countdown uses the device clock and does not estimate billable time.
+
 The [Live API](https://developers.openai.com/api/docs/guides/live) and delegated Responses requests may incur charges. The defaults in [App.cpp](main/App.cpp) match the pinned SDK's `gpt-live-1.2` and `gpt-6-luna`. Availability depends on your project. Camera, instant connect, web search and automatic paid calls are disabled.
 
 ## License

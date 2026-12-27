@@ -119,6 +119,13 @@ void frames() {
     v.caption="one\ntwo\nthree\nfour\nfive";
     render(frame,v);
     auto original = storage;
+    for (unsigned left = 30; left > 0; --left) {
+        v.ending_in = left;
+        render(frame,v);
+        assert(storage != original);
+        assert(std::equal(frame+width*40, frame+area, original.data()+1+width*40));
+    }
+    v.ending_in = 0;
     v.caption="ignored\ntwo\nthree\nfour\nfive";
     render(frame,v);
     assert(storage==original);

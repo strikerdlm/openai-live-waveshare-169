@@ -20,6 +20,7 @@ struct View {
     const char *caption = "";
     bool assistant = false;
     const char *detail = "";
+    unsigned ending_in = 0; // Seconds left during the final warning, zero otherwise.
 };
 
 void render(Pixel *pixels, const View &view);

@@ -158,8 +158,13 @@ void render(Pixel *pixels, const View &v) {
     canvas.bar(25, 22, 4, mint);
     canvas.bar(32, 22, 9, mint);
     canvas.bar(39, 22, 6, mint);
-    canvas.text(50, 28, font16, "Pocket Live", white);
-    if (v.seconds || v.mode == Mode::Live || v.mode == Mode::Standby || v.mode == Mode::Muted) {
+    if (v.ending_in) {
+        char left[8];
+        std::snprintf(left, sizeof left, "%us", v.ending_in % 100);
+        canvas.text(50, 28, font16, "Ends in", yellow);
+        canvas.text(148, 28, font16, left, v.ending_in <= 10 ? coral : yellow);
+    } else canvas.text(50, 28, font16, "Pocket Live", white);
+    if (!v.ending_in && (v.seconds || v.mode == Mode::Live || v.mode == Mode::Standby || v.mode == Mode::Muted)) {
         char time[8];
         std::snprintf(time, sizeof time, "%02u:%02u", v.seconds/60 % 100, v.seconds % 60);
         canvas.text(148, 28, font16, time, gray);

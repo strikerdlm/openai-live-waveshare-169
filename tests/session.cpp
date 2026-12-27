@@ -75,6 +75,7 @@ int main() {
     s.update(Press::None, 17100);
     assert(s.view(17100).mode==Mode::Ended);
     assert(std::strstr(s.view(17100).detail,"unconfirmed"));
+    assert(std::strstr(s.view(17100).detail,"Wi-Fi lost"));
     s.update(Press::None, 28000);
     assert(starts==1 && s.view(28000).mode == Mode::Ready);
 
@@ -90,5 +91,25 @@ int main() {
         s.update(Press::None, 331000);
         assert(!s.running && s.view(331000).mode==Mode::Ended);
         assert(std::strstr(s.view(331000).detail,"confirmed the session"));
+        const char *reasons[] = {"Audio lost", "BOOT held", "Time limit"};
+        assert(std::strstr(s.view(331000).detail,reasons[why]));
     }
+    // The timer crosses the uint32_t millisecond rollover during this call.
+    const uint32_t start = UINT32_MAX - 250000;
+    s.update(Press::Tap, start);
+    state.busy = state.active = true;
+    s.update(Press::None, start+269999);
+    assert(!s.view(start+269999).ending_in);
+    assert(s.view(start+270000).ending_in == 30);
+    s.update(Press::Tap, start+290001);
+    assert(s.view(start+290001).ending_in == 10 && quiet);
+    assert(s.view(start+299999).ending_in == 1);
+    s.update(Press::None, start+300000);
+    assert(!s.view(start+300000).ending_in && s.stopping && quiet);
+    s.update(Press::None, start+300001);
+    assert(stops == 5);
+    state = {};
+    s.update(Press::None, start+300002);
+    assert(std::strstr(s.view(start+300002).detail, "Time limit"));
+    assert(std::strstr(s.view(start+300002).detail, "unconfirmed"));
 }
