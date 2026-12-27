@@ -2,7 +2,7 @@
 
 An experimental OpenAI Live voice client for the **Waveshare ESP32-S3-LCD-1.69** (non-touch, SKU 27932). The ESP32 connects to OpenAI over Wi-Fi and handles WebRTC, Opus, captions and the BOOT button. The computer can supply microphone and speaker audio over USB. For standalone voice, connect an external I²S mic and amplifier instead.
 
-![Three native 240 by 280 frame buffers showing Ready, Live with a Spanish caption, and Muted](preview.png)
+![Ready with a Wi-Fi signal graph, Live with a Spanish caption, and Muted on three native 240 by 280 frames](preview.png)
 
 These are output from the firmware renderer on a host. The board, USB timing, audio levels and live API session still need a bench test.
 
@@ -15,6 +15,14 @@ The [board overview](https://docs.waveshare.com/ESP32-S3-LCD-1.69) and [schemati
 | Screen demo | Board and USB power | Boots without credentials. Tap BOOT for a sample caption. No Wi-Fi or API call. |
 | USB audio (default) | USB data cable and a computer with a headset | The local [bridge](tools/bridge.py) exchanges PCM over USB Serial/JTAG. It never receives the API key. |
 | I²S audio | [Wired INMP441, MAX98357A and speaker](docs/hardware.md) | The ESP32 handles audio directly. The first build targets USB power on both board revisions. |
+
+## Check Wi-Fi before a call
+
+**Ready** shows the latest signal strength in dBm and about 30 seconds of history. Higher on the graph means stronger reception. For example, −55 dBm is stronger than −75 dBm. The dot at the right marks the latest reading. If you see **Weak**, try moving closer to your router and watch the trace before tapping BOOT.
+
+During a call the header shows three mint bars for strong reception, two amber for fair and one coral for weak. Three gray dots mean the board is online without a current reading. Missing samples leave gaps. The graph starts fresh after a disconnect.
+
+This is a local radio measurement. It cannot establish Internet access, latency or call quality. A weak reading never blocks or ends a call. [Signal thresholds and bench checks](docs/testing.md#wi-fi-signal)
 
 ## Build and test without a device
 

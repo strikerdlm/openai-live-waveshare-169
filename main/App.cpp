@@ -1,5 +1,6 @@
 #include "Session.hpp"
 #include "Settings.hpp"
+#include "WifiSignal.hpp"
 #include "driver/gpio.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -115,6 +116,7 @@ extern "C" void app_main() {
     static Session session;
     session.configured = configured;
     session.i2s = settings.i2s;
+    WifiMonitor wifi;
     uint32_t retry = 0, refresh = 0;
     Mode last = Mode::Setup;
     for (;;) {
@@ -136,6 +138,10 @@ extern "C" void app_main() {
         session.update(button.update(!gpio_get_level(boot), now), now);
         auto v = session.view(now);
         if (v.mode != last || int32_t(now-refresh) >= 0) {
+            v.signal = &wifi.update(v.wifi, session.losses, now, [] {
+                int dbm = 0;
+                return esp_wifi_sta_get_rssi(&dbm) == ESP_OK ? dbm : 0;
+            });
             screen::present(v);
             refresh = now + (session.running ? 125 : 1000);
             last = v.mode;

@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+struct WifiSignal;
+
 namespace screen {
 constexpr int width = 240, height = 280, gap = 20;
 using Pixel = uint16_t; // Native RGB565. Swap to MSB-first at the panel boundary.
@@ -14,6 +16,7 @@ enum class Mode { Setup, Demo, Wifi, Clock, Usb, Ready, Starting, Standby, Live,
 struct View {
     Mode mode = Mode::Setup;
     bool wifi = false;
+    const WifiSignal *signal = nullptr; // Borrowed for a synchronous render.
     bool i2s = false;
     unsigned seconds = 0;
     unsigned level = 0; // 0..32768
