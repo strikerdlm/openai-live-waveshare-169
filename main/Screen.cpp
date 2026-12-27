@@ -2,6 +2,7 @@
 #include "WifiSignal.hpp"
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -122,6 +123,72 @@ struct Canvas {
     }
 };
 
+// 30 segments, each covering 2 dB. Keep nonzero signals below the scale
+// visible and show 0 dBFS only at a magnitude of at least 32767.
+constexpr int silence = -100;
+int decibels(unsigned level) {
+    if (level >= 32767) return 0;
+    if (!level) return silence;
+    return std::min(-1, int(std::round(20.0f * std::log10(level / 32768.0f))));
+}
+
+int segments(int db) {
+    return db == silence ? 0 : std::max(1, 30 + db / 2);
+}
+
+void sound_panel(Canvas &canvas, const View &v) {
+    const bool done = v.mode == Mode::Checked;
+    const auto frames = std::min(v.check.frames, sound_check::total);
+    const bool speak = done || frames >= sound_check::speak_start;
+    const bool tone = frames >= sound_check::tone_start;
+    const auto peak = v.check.peak;
+    const bool high = peak >= 32767;
+    const Pixel accent = high ? coral : done && !peak ? yellow : speak ? mint : blue;
+    const int held = decibels(peak);
+    const int current = decibels(v.level);
+    const int db = speak ? held : current;
+    char value[24];
+    if (db >= -60) std::snprintf(value, sizeof value, "%d dBFS", db);
+    const char *label = db == silence ? "Silent" : db < -60 ? "< -60 dBFS" : value;
+    const char *source = v.i2s ? "I2S mic" : "USB mic";
+    canvas.text(18, 100, font16, speak && !done ? "Mic peak" : source, gray);
+    canvas.text(222-measure(font16, label), 100, font16, label, accent);
+    const int lit = segments(done ? held : current);
+    for (int i=0; i<30; ++i) {
+        const Pixel color = i >= 28 ? coral : i >= 24 ? yellow : mint;
+        const bool marker = !done && speak && i+1 == segments(held);
+        canvas.bar(18+7*i, 121, marker ? 14 : 10,
+                   marker ? white : i < lit ? color : line);
+    }
+    // Reference at -12 dBFS, where the green segments turn amber.
+    for (int y=0; y<4; ++y)
+        for (int x=-y; x<=y; ++x) canvas.dot(182+x, 136+y, yellow);
+    if (done) {
+        canvas.centered(162, font18, high ? "Lower input gain" :
+                        !peak ? "Check mic input" : "Peak after tone", accent);
+        // Keep the SDK's 500 Hz measurements separate from broadband peak.
+        char quiet[8], tone_rms[8];
+        if (std::sscanf(v.detail, "500Hz mic RMS quiet=%7[0-9.] tone=%7[0-9.]",
+                        quiet, tone_rms) == 2) {
+            canvas.text(18, 195, font16, "Quiet · 500 Hz RMS", gray);
+            canvas.text(18, 222, font16, "Tone · 500 Hz RMS", gray);
+            canvas.text(222-measure(font16, quiet), 195, font16, quiet, white);
+            canvas.text(222-measure(font16, tone_rms), 222, font16, tone_rms, white);
+        } else {
+            canvas.centered(207, font16, "RMS unavailable", gray);
+        }
+    } else {
+        canvas.centered(165, font18, speak ? "Speak now" :
+                        tone ? "Listen for the tone" : "Stay quiet", accent);
+        canvas.centered(191, font16, speak ? "Aim near -12 dBFS" :
+                        "Speak after the tone", gray);
+        const unsigned progress = frames * 204 / sound_check::total;
+        for (unsigned x=0; x<204; ++x)
+            for (int y=214; y<220; ++y)
+                canvas.dot(18+x, y, x < progress ? accent : line);
+    }
+}
+
 struct Copy {
     const char *title, *label, *body, *hint;
     Pixel color;
@@ -142,9 +209,11 @@ Copy copy(const View &v) {
     case Mode::Muted: return {"Muted", "Microphone off", "You can still hear the assistant.", "Tap to talk  ·  Hold to end", yellow};
     case Mode::Stopping: return {"Ending", "Microphone off", "Waiting for the session to close.", "Please wait", gray};
     case Mode::Ended: return {"Call ended", "Microphone off", v.detail, "Tap to start again", mint};
-    case Mode::Error: return {"Check setup", route, v.detail, "Tap to retry", coral};
-    case Mode::Check: return {"Sound check", route, "Local mic and tone test. No API request.", "Hold to stop", blue};
-    case Mode::Checked: return {"Test ended", route, v.detail, "Hold to repeat", mint};
+    case Mode::Error:
+        if (v.diagnostic_error) return {"Check stopped", route, v.detail, "Tap back  ·  Hold to retest", coral};
+        return {"Check setup", route, v.detail, "Tap to retry", coral};
+    case Mode::Check: return {"Sound check", "", "", "Local only  ·  Hold to stop", blue};
+    case Mode::Checked: return {"Test ended", "", "", "Tap back  ·  Hold to retest", mint};
     case Mode::Standby: return {"Standby", "Microphone on", "Speak to resume. Audio is still streaming.", controls, mint};
     case Mode::Live: return {"Live", "Microphone on", "Say hello to begin.", controls, v.assistant ? blue : mint};
     }
@@ -247,7 +316,9 @@ void render(Pixel *pixels, const View &v) {
         return;
     }
     canvas.centered(73, font28, c.title, white);
-    if (v.mode == Mode::Ended && v.call_ms) {
+    const bool check = v.mode == Mode::Check || v.mode == Mode::Checked;
+    if (check) sound_panel(canvas, v);
+    else if (v.mode == Mode::Ended && v.call_ms) {
         const unsigned call = v.call_ms / 1000;
         const unsigned muted = v.muted_ms / 1000;
         char times[40];
@@ -263,14 +334,16 @@ void render(Pixel *pixels, const View &v) {
         constexpr int wave[] = {1,2,3,5,4,2,4,7,9,4,3,5,9,14,8,5,11,16,12,8,4,7,11,7,5,2,4,6,3,2,1};
         const bool quiet = v.mode == Mode::Muted || v.mode == Mode::Stopping;
         for (int i=0; i<31; ++i) {
-            int gain = v.mode == Mode::Live || v.mode == Mode::Check ?
+            int gain = v.mode == Mode::Live ?
                 3 + std::min(v.level / 600u, 13u) : 13;
             int radius = quiet ? 1 : 1 + gain * wave[i] / 16;
             canvas.bar(15 + 7*i, 103, radius, blend(c.color, quiet ? c.color : blue, i/2));
         }
     }
-    canvas.text(18, 144, font16, captions ? (v.assistant ? "Assistant" : "You") : c.label, c.color);
-    canvas.paragraph(captions ? v.caption : c.body);
+    if (!check) {
+        canvas.text(18, 144, font16, captions ? (v.assistant ? "Assistant" : "You") : c.label, c.color);
+        canvas.paragraph(captions ? v.caption : c.body);
+    }
     for (int x=19; x<=220; ++x) canvas.dot(x, 245, line);
     canvas.centered(266, font16, c.hint, gray);
 }

@@ -8,6 +8,7 @@ namespace {
 live_esp32_status_t state{};
 live_transcript_t text{};
 bool attached = false, quiet = false, sdk_muted = false;
+esp_err_t check_error = ESP_OK;
 int starts = 0, checks = 0, stops = 0;
 }
 namespace audio {
@@ -18,7 +19,7 @@ extern "C" {
 void live_esp32_status(live_esp32_status_t *s) { *s = state; }
 void live_esp32_transcripts(live_transcript_t *t) { *t = text; }
 esp_err_t live_esp32_start() { ++starts; return ESP_OK; }
-esp_err_t live_esp32_audio_test() { ++checks; return ESP_OK; }
+esp_err_t live_esp32_audio_test() { ++checks; return check_error; }
 void live_esp32_stop() { ++stops; }
 void live_esp32_mute(bool on) { sdk_muted = on; }
 }
@@ -137,4 +138,50 @@ int main() {
     std::strcpy(state.status, "500Hz ok");
     s.update(Press::None, t+12200);
     assert(s.view(t+12200).mode==Mode::Checked && !s.view(t+12200).call_ms);
+
+    // A short peak between UI polls survives the final SDK snapshot.
+    const int before = starts;
+    s.update(Press::Hold, 20000);
+    assert(s.view(20000).mode==Mode::Check && !s.view(20000).check.frames);
+    state.busy = true;
+    int16_t sample = INT16_MAX;
+    for (int i=0; i<75; ++i) s.meter.observe(&sample,1);
+    s.update(Press::None, 21500);
+    assert(s.view(21500).check.frames==75 && !s.view(21500).check.peak);
+    sample = -4600;
+    s.meter.observe(&sample,1);
+    assert(s.view(21520).level==4600);
+    sample = 0;
+    for (int i=0; i<74; ++i) s.meter.observe(&sample,1);
+    state.busy = false;
+    s.update(Press::None, 23000);
+    assert(s.view(23000).mode==Mode::Checked && s.view(23000).check.peak==4600);
+    assert(quiet && starts==before);
+    // Don't expire a result under a finger, even through release debounce.
+    s.update(Press::None, 31000, true);
+    assert(s.view(31000).mode==Mode::Checked);
+    s.update(Press::Tap, 31010);
+    assert(s.view(31010).mode==Mode::Ready && starts==before);
+
+    s.update(Press::Hold, 32000);
+    assert(!s.view(32000).check.peak);
+    state.busy = true;
+    s.update(Press::Hold, 33000);
+    assert(quiet && s.view(33000).mode==Mode::Stopping);
+    state.busy = false;
+    std::strcpy(state.status, "Audio test cancelled");
+    s.update(Press::None, 33100);
+    assert(s.view(33100).diagnostic_error && s.view(33100).mode==Mode::Error);
+    s.update(Press::Tap, 33200);
+    assert(s.view(33200).mode==Mode::Ready && starts==before);
+
+    check_error = 1;
+    s.update(Press::Hold, 34000);
+    assert(s.view(34000).diagnostic_error && quiet);
+    s.update(Press::Tap, 34100);
+    assert(starts==before);
+    s.update(Press::Tap, 34200);
+    assert(starts==before+1 && !s.view(34200).diagnostic_error);
+    s.meter.observe(&sample,1);
+    assert(!s.meter.reading().frames);
 }

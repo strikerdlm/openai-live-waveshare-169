@@ -82,7 +82,7 @@ esp_err_t offline(void *, bool, const char *, char *, size_t, size_t *, int *) {
     return ESP_ERR_INVALID_STATE;
 }
 
-void init_sdk(bool configured) {
+void init_sdk(bool configured, sound_check::Meter &meter) {
     static live_esp32_config_t cfg{};
     if (configured) cfg.api_key = settings.key;
     else cfg.exchange_sdp = offline;
@@ -95,7 +95,12 @@ void init_sdk(bool configured) {
     cfg.idle_timeout_s = 30;
     cfg.audio_open = audio::open;
     cfg.audio_close = audio::close;
-    cfg.read = audio::read;
+    cfg.context = &meter;
+    cfg.read = [](void *context, int16_t *pcm, size_t count) {
+        auto err = audio::read(context, pcm, count);
+        if (err == ESP_OK) static_cast<sound_check::Meter *>(context)->observe(pcm, count);
+        return err;
+    };
     cfg.write = audio::write;
     ESP_ERROR_CHECK(live_esp32_init(&cfg));
 }
@@ -110,10 +115,10 @@ extern "C" void app_main() {
     screen::init();
     const bool configured = load_settings();
     audio::init(settings.i2s);
-    init_sdk(configured);
+    static Session session;
+    init_sdk(configured, session.meter);
     if (configured) connect_wifi();
     Button button;
-    static Session session;
     session.configured = configured;
     session.i2s = settings.i2s;
     WifiMonitor wifi;
@@ -135,7 +140,8 @@ extern "C" void app_main() {
         session.online = online;
         session.timed = timed;
         session.losses = losses;
-        session.update(button.update(!gpio_get_level(boot), now), now);
+        const Press input = button.update(!gpio_get_level(boot), now);
+        session.update(input, now, button.engaged());
         auto v = session.view(now);
         if (v.mode != last || int32_t(now-refresh) >= 0) {
             v.signal = &wifi.update(v.wifi, session.losses, now, [] {
@@ -143,7 +149,7 @@ extern "C" void app_main() {
                 return esp_wifi_sta_get_rssi(&dbm) == ESP_OK ? dbm : 0;
             });
             screen::present(v);
-            refresh = now + (session.running ? 125 : 1000);
+            refresh = now + (v.mode == Mode::Check ? 50 : session.running ? 125 : 1000);
             last = v.mode;
         }
         vTaskDelay(pdMS_TO_TICKS(10));

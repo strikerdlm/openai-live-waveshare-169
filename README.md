@@ -66,10 +66,21 @@ The [provisioning and first-boot guide](docs/first-boot.md) covers private setup
 | Connecting to Live | No action | Cancel |
 | Active or standby | Mute or unmute | End the call |
 | Sound check | No action | Stop |
+| Sound check result or error | Return to idle | Repeat the local check if audio is available |
 
 Release BOOT before reset. Idle never starts a call automatically. During **Standby** the microphone continues streaming for speech wake. Mute gates mic samples locally and tells the SDK to mute. End requests a graceful close. Wi-Fi loss, USB heartbeat loss in USB mode, or five minutes from start also trigger a stop. Reconnection requires a fresh tap.
 
 During the final 30 seconds the header switches from elapsed time to **Ends in**, including while connecting, muted or in standby. The last ten seconds appear in coral. Captions and controls stay in place. After a local stop the screen shows what triggered it (BOOT, audio loss, Wi-Fi loss or the time limit) and whether Live confirmed closure. The countdown uses the device clock and does not estimate billable time.
+
+### Guided sound check
+
+With a USB headset and bridge or wired I²S audio ready, hold BOOT while idle. Start at low volume. Stay quiet for the baseline, listen for the 500 Hz tone, then say a few words when **Speak now** appears. The check runs locally and needs no API key over USB.
+
+![Sound check screens showing the tone, a held mic peak while speaking and the final result](sound-check.png)
+
+The bars rise with the mic level and fall gradually so short sounds stay visible. The amber triangle marks −12 dBFS, a starting point that leaves room for louder sounds. After the tone, the white marker and number hold the strongest input sample until the check ends. **Silent** means every sample in that window was zero. At **0 dBFS**, lower the input gain and repeat. The two RMS readings measure the 500 Hz component before and during the tone. A headset can keep the tone out of the mic.
+
+Tap to leave the result or hold to repeat. The result clears after eight seconds. A fresh tap on **Ready** starts a Live call.
 
 ### Local call recap
 
