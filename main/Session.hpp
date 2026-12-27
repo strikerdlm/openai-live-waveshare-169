@@ -121,11 +121,11 @@ struct Session {
             if (!checking && !stopping && elapsed < call_limit_ms &&
                 call_limit_ms - elapsed <= 30000)
                 v.ending_in = (call_limit_ms - elapsed + 999) / 1000;
-            v.level = status.mic_peak;
             v.mode = stopping ? Mode::Stopping : checking ? Mode::Check :
                      !status.active ? Mode::Starting : muted ? Mode::Muted :
                      status.standby ? Mode::Standby : Mode::Live;
             if (v.mode == Mode::Check) v.check = meter.reading();
+            v.level = checking ? meter.level() : status.mic_peak;
             if (!checking && status.active && status.transcript_has_text) {
                 live_esp32_transcripts(&transcript);
                 for (unsigned i=transcript.count; i>0; --i) {

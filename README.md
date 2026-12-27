@@ -70,7 +70,7 @@ With a USB headset and bridge or wired I²S audio ready, hold BOOT while idle. S
 
 ![Sound check screens showing the tone, a held mic peak while speaking and the final result](sound-check.png)
 
-The moving bars show the current mic level. The amber triangle marks −12 dBFS, a starting point that leaves room for louder sounds. After the tone, the white marker and number hold the strongest input sample until the check ends. **Silent** means every sample in that window was zero. At **0 dBFS**, lower the input gain and repeat. The two RMS readings measure the 500 Hz component before and during the tone. A headset can keep the tone out of the mic.
+The bars rise with the mic level and fall gradually so short sounds stay visible. The amber triangle marks −12 dBFS, a starting point that leaves room for louder sounds. After the tone, the white marker and number hold the strongest input sample until the check ends. **Silent** means every sample in that window was zero. At **0 dBFS**, lower the input gain and repeat. The two RMS readings measure the 500 Hz component before and during the tone. A headset can keep the tone out of the mic.
 
 Tap to leave the result or hold to repeat. The result clears after eight seconds. A fresh tap on **Ready** starts a Live call.
 

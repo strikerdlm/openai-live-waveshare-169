@@ -150,6 +150,7 @@ int main() {
     assert(s.view(21500).check.frames==75 && !s.view(21500).check.peak);
     sample = -4600;
     s.meter.observe(&sample,1);
+    assert(s.view(21520).level==4600);
     sample = 0;
     for (int i=0; i<74; ++i) s.meter.observe(&sample,1);
     state.busy = false;
