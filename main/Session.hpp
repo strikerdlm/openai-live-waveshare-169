@@ -16,6 +16,8 @@ struct Session {
     bool running = false, checking = false, stopping = false, muted = false, started = false;
     bool demo = false, result = false, error = false;
     uint32_t since = 0, epoch = 0, ended = 0;
+    // Local elapsed time only. Freeze before waiting for SDK shutdown.
+    uint32_t call_ms = 0, muted_ms = 0, mute_since = 0;
     char message[144]{};
     const char *stop_reason = "";
 
@@ -33,12 +35,19 @@ struct Session {
         }
         checking = check;
         since = now;
+        call_ms = muted_ms = 0;
         stop_reason = "";
         result = stopping = started = muted = false;
         running = true;
     }
 
-    void stop(const char *reason) {
+    void finish_clock(uint32_t now) {
+        call_ms = now - since;
+        if (muted) muted_ms += now - mute_since;
+    }
+
+    void stop(const char *reason, uint32_t now) {
+        finish_clock(now);
         stop_reason = reason;
         stopping = true;
         audio::mute(true);
@@ -60,6 +69,7 @@ struct Session {
         // A start request is asynchronous. Ignore the previous idle snapshot.
         if (status.busy) started = true;
         if (!status.busy && (started || now-since > 1000)) {
+            if (!stopping) finish_clock(now);
             running = false;
             audio::mute(true);
             result = true;
@@ -84,8 +94,10 @@ struct Session {
             // Latch the first cause even if connectivity recovers before closure.
             stop(input == Press::Hold ? "BOOT held. " :
                  !audio_ready ? "Audio lost. " :
-                 !online || epoch != losses ? "Wi-Fi lost. " : "Time limit. ");
+                 !online || epoch != losses ? "Wi-Fi lost. " : "Time limit. ", now);
         } else if (input == Press::Tap && status.active && !checking) {
+            if (muted) muted_ms += now - mute_since;
+            else mute_since = now;
             muted = !muted;
             audio::mute(muted);
             live_esp32_mute(muted);
@@ -119,6 +131,10 @@ struct Session {
         } else if (result) {
             v.mode = error ? Mode::Error : checking ? Mode::Checked : Mode::Ended;
             v.detail = message;
+            if (v.mode == Mode::Ended) {
+                v.call_ms = call_ms;
+                v.muted_ms = muted_ms;
+            }
         } else if (!configured) v.mode = demo ? Mode::Demo : Mode::Setup;
         else if (!online) v.mode = Mode::Wifi;
         else if (!timed) v.mode = Mode::Clock;

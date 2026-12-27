@@ -76,6 +76,7 @@ int main() {
     assert(s.view(17100).mode==Mode::Ended);
     assert(std::strstr(s.view(17100).detail,"unconfirmed"));
     assert(std::strstr(s.view(17100).detail,"Wi-Fi lost"));
+    assert(s.view(17100).call_ms==2700 && s.view(17100).muted_ms==1000);
     s.update(Press::None, 28000);
     assert(starts==1 && s.view(28000).mode == Mode::Ready);
 
@@ -93,6 +94,7 @@ int main() {
         assert(std::strstr(s.view(331000).detail,"confirmed the session"));
         const char *reasons[] = {"Audio lost", "BOOT held", "Time limit"};
         assert(std::strstr(s.view(331000).detail,reasons[why]));
+        assert(!s.view(331000).muted_ms);
     }
     // The timer crosses the uint32_t millisecond rollover during this call.
     const uint32_t start = UINT32_MAX - 250000;
@@ -112,4 +114,27 @@ int main() {
     s.update(Press::None, start+300002);
     assert(std::strstr(s.view(start+300002).detail, "Time limit"));
     assert(std::strstr(s.view(start+300002).detail, "unconfirmed"));
+    assert(s.view(start+300002).call_ms==300000 && s.view(start+300002).muted_ms==9999);
+
+    // Two partial seconds combine across wrap. A remote close ends the last interval.
+    const uint32_t t = UINT32_MAX-500;
+    s.update(Press::Tap, t);
+    state.busy = state.active = true;
+    s.update(Press::Tap, t+100);
+    s.update(Press::Tap, t+800);
+    s.update(Press::Tap, t+1100);
+    state = {};
+    state.finalized = true;
+    s.update(Press::None, t+1700);
+    assert(s.view(t+1700).call_ms==1700 && s.view(t+1700).muted_ms==1300);
+    assert(s.view(t+1700).mode==Mode::Ended);
+    s.update(Press::None, t+9700);
+    assert(!s.view(t+9700).call_ms && !s.view(t+9700).muted_ms);
+    s.update(Press::Hold, t+9900);
+    state.busy = true;
+    s.update(Press::None, t+10000);
+    state = {};
+    std::strcpy(state.status, "500Hz ok");
+    s.update(Press::None, t+12200);
+    assert(s.view(t+12200).mode==Mode::Checked && !s.view(t+12200).call_ms);
 }

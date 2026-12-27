@@ -98,6 +98,12 @@ void frames() {
         v.level = 8300;
         v.seconds = mode >= int(Mode::Standby) && mode <= int(Mode::Ended) ? 38 : 0;
         v.detail = "The session has ended.";
+        if (v.mode == Mode::Ended) {
+            v.seconds = 0;
+            v.call_ms = 224000;
+            v.muted_ms = 57000;
+            v.detail = "Wi-Fi lost. Stopped locally. Server close unconfirmed.";
+        }
         v.assistant = true;
         if (v.mode == Mode::Live)
             v.caption = "Bogotá está a unos 2.600 metros sobre el nivel del mar.";
@@ -114,6 +120,14 @@ void frames() {
         FILE *out = std::fopen(name,"wb");
         assert(out && std::fwrite(frame,sizeof(Pixel),area,out)==area);
         std::fclose(out);
+    }
+    View recap{Mode::Ended};
+    recap.call_ms = 300000;
+    for (unsigned n : {0u, 1u, 100u, 199u, 200u}) {
+        recap.muted_ms = n * 1500;
+        render(frame,recap);
+        for (unsigned x=0; x<200; ++x)
+            assert(frame[113*width+20+x]==(x<n ? rgb(255,197,99) : rgb(39,54,71)));
     }
     View v{Mode::Live};
     v.caption="one\ntwo\nthree\nfour\nfive";

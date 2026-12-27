@@ -171,13 +171,27 @@ void render(Pixel *pixels, const View &v) {
     }
     for (int i=0; i<3; ++i) canvas.bar(201+7*i, 26-i*2, 2+i*2, v.wifi ? mint : line);
     canvas.centered(73, font28, c.title, white);
-    constexpr int wave[] = {1,2,3,5,4,2,4,7,9,4,3,5,9,14,8,5,11,16,12,8,4,7,11,7,5,2,4,6,3,2,1};
-    const bool quiet = v.mode == Mode::Muted || v.mode == Mode::Stopping;
-    for (int i=0; i<31; ++i) {
-        int gain = v.mode == Mode::Live || v.mode == Mode::Check ?
-            3 + std::min(v.level / 600u, 13u) : 13;
-        int radius = quiet ? 1 : 1 + gain * wave[i] / 16;
-        canvas.bar(15 + 7*i, 103, radius, blend(c.color, quiet ? c.color : blue, i/2));
+    if (v.mode == Mode::Ended && v.call_ms) {
+        const unsigned call = v.call_ms / 1000;
+        const unsigned muted = v.muted_ms / 1000;
+        char times[40];
+        std::snprintf(times, sizeof times, "Call %02u:%02u   Muted %02u:%02u",
+                      call / 60, call % 60, muted / 60, muted % 60);
+        canvas.centered(102, font16, times, white);
+        // The amber portion represents the share muted, not the order of events.
+        const unsigned filled = static_cast<uint64_t>(v.muted_ms) * 200 / v.call_ms;
+        for (unsigned x=0; x<200; ++x)
+            for (int y=112; y<117; ++y)
+                canvas.dot(20+x, y, x < filled ? yellow : line);
+    } else {
+        constexpr int wave[] = {1,2,3,5,4,2,4,7,9,4,3,5,9,14,8,5,11,16,12,8,4,7,11,7,5,2,4,6,3,2,1};
+        const bool quiet = v.mode == Mode::Muted || v.mode == Mode::Stopping;
+        for (int i=0; i<31; ++i) {
+            int gain = v.mode == Mode::Live || v.mode == Mode::Check ?
+                3 + std::min(v.level / 600u, 13u) : 13;
+            int radius = quiet ? 1 : 1 + gain * wave[i] / 16;
+            canvas.bar(15 + 7*i, 103, radius, blend(c.color, quiet ? c.color : blue, i/2));
+        }
     }
     canvas.text(18, 144, font16, captions ? (v.assistant ? "Assistant" : "You") : c.label, c.color);
     canvas.paragraph(captions ? v.caption : c.body);
