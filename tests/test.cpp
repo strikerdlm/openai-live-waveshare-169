@@ -1,5 +1,5 @@
 #include "Controls.hpp"
-#include "Screen.hpp"
+#include "Stripes.hpp"
 #include "Settings.hpp"
 #include "Wire.hpp"
 #include <array>
@@ -22,9 +22,12 @@ void buttons() {
     b.update(false, 1920);
     assert(b.update(false, 2100) == Press::None);
     b.update(true, 2120);
+    assert(b.engaged());
     b.update(true, 2160);
     b.update(false, 2200);
+    assert(b.engaged());
     assert(b.update(false, 2235) == Press::Tap);
+    assert(!b.engaged());
     assert(b.update(false, 2250) == Press::None);
     b.update(true, UINT32_MAX-500);
     b.update(true, UINT32_MAX-455);
@@ -86,6 +89,82 @@ void protocol() {
     std::fclose(out);
 }
 
+
+void sound_checks() {
+    sound_check::Meter meter;
+    std::array<int16_t, wire::samples> pcm{};
+    pcm[0] = INT16_MAX;
+    auto read = [&] { meter.observe(pcm.data(), pcm.size()); };
+    read();
+    assert(!meter.reading().frames);
+    meter.reset(true);
+    for (int i=0; i<75; ++i) read();
+    assert(meter.reading().frames==75 && !meter.reading().peak);
+    pcm.fill(0);
+    pcm.back() = -1234;
+    read();
+    assert(meter.reading().peak==1234);
+    pcm.fill(0);
+    for (int i=0; i<73; ++i) read();
+    assert(meter.reading().peak==1234 && meter.reading().frames==149);
+    pcm[42] = INT16_MIN;
+    read();
+    assert(meter.reading().peak==32768);
+    meter.reset(true);
+    pcm.fill(0);
+    for (int i=0; i<150; ++i) read();
+    pcm[0] = INT16_MAX;
+    read();
+    assert(!meter.reading().peak && meter.reading().frames==150);
+    meter.reset(false);
+    read();
+    assert(!meter.reading().frames && !meter.reading().peak);
+}
+
+void transfers() {
+    std::vector<Pixel> panel(width*height), previous(panel), frame(panel);
+    auto present = [&](const View &v, bool cached=true) {
+        render(frame.data(), v);
+        int stripes = 0;
+        changed_stripes(frame.data(), cached ? previous.data() : nullptr,
+                        [&](int y, const Pixel *pixels) {
+            assert(y >= 0 && y%rows == 0 && y+rows <= height);
+            std::copy_n(pixels, width*rows, panel.data()+y*width);
+            ++stripes;
+        });
+        assert(panel == frame);
+        previous.swap(frame);
+        return stripes;
+    };
+    View v{Mode::Ready};
+    assert(present(v,false)==28);
+    assert(present(v)==0);
+    assert(present(v,false)==28);
+    v.mode = Mode::Live;
+    present(v);
+    v.level = 32000;
+    assert(present(v)==5);
+    v.caption = "The quick brown fox";
+    present(v);
+    v.mode = Mode::Muted;
+    present(v);
+    v = View{Mode::Check};
+    present(v);
+    int sent = 0;
+    for (unsigned i=1; i<=60; ++i) {
+        v.check.frames = i*150/60;
+        v.seconds = v.check.frames/50;
+        v.level = (i*7919)%32769;
+        if (v.check.frames>75) v.check.peak = std::max(v.check.peak,v.level);
+        sent += present(v);
+    }
+    std::printf("Synthetic sound check: %d of %d stripes sent\n", sent, 60*height/rows);
+    assert(sent > 0 && sent < 60*height/rows/2);
+    v.mode = Mode::Checked;
+    present(v);
+    assert(!present(v));
+}
+
 void frames() {
     static_assert(width==240 && height==280 && gap==20);
     constexpr size_t area = width*height;
@@ -104,6 +183,11 @@ void frames() {
             v.muted_ms = 57000;
             v.detail = "Wi-Fi lost. Stopped locally. Server close unconfirmed.";
         }
+        if (v.mode == Mode::Check || v.mode == Mode::Checked) {
+            v.check = {v.mode == Mode::Check ? 107u : 150u, 16000};
+            v.seconds = v.mode == Mode::Check ? 2 : 0;
+            v.detail = "500Hz mic RMS quiet=0.0 tone=2121.3";
+        }
         v.assistant = true;
         if (v.mode == Mode::Live)
             v.caption = "Bogotá está a unos 2.600 metros sobre el nivel del mar.";
@@ -121,6 +205,45 @@ void frames() {
         assert(out && std::fwrite(frame,sizeof(Pixel),area,out)==area);
         std::fclose(out);
     }
+    View check{Mode::Check};
+    check.check = {50, 0};
+    check.level = 480;
+    check.wifi = true;
+    render(frame,check);
+    FILE *tone = std::fopen("tone.rgb565","wb");
+    assert(tone && std::fwrite(frame,sizeof(Pixel),area,tone)==area);
+    std::fclose(tone);
+    for (unsigned count : {0u, 24u, 25u, 74u, 75u, 76u, 149u, 150u}) {
+        check.check = {count,0};
+        render(frame,check);
+        for (unsigned x=0; x<204; ++x)
+            assert(frame[216*width+18+x]==(x >= count*204/150 ? rgb(39,54,71) :
+                   count>=75 ? rgb(74,236,196) : rgb(126,174,255)));
+    }
+    check.check = {76,8192}; // Quarter scale rounds to -12 dBFS.
+    check.level = 8192;
+    render(frame,check);
+    assert(frame[121*width+179]==rgb(243,247,255));
+    assert(frame[121*width+186]==rgb(39,54,71));
+    assert(frame[136*width+182]==rgb(255,197,99));
+    check.check = {76,32768};
+    check.level = 0;
+    render(frame,check);
+    assert(frame[121*width+221]==rgb(243,247,255)); // Held marker on a quiet frame.
+    check.mode = Mode::Checked;
+    check.i2s = true;
+    check.detail = "500Hz mic RMS quiet=32768.0 tone=32768.0";
+    for (unsigned peak : {0u,1u,32u,33u,16384u,32766u,32767u,32768u}) {
+        check.check = {150,peak};
+        render(frame,check);
+        assert(frame[121*width+18]==(peak ? rgb(74,236,196) : rgb(39,54,71)));
+        if (peak>=32767) assert(frame[121*width+221]==rgb(255,127,122));
+    }
+    check.detail = "500Hz unknown format";
+    render(frame,check);
+    check.mode = Mode::Error;
+    check.diagnostic_error = true;
+    render(frame,check);
     View recap{Mode::Ended};
     recap.call_ms = 300000;
     for (unsigned n : {0u, 1u, 100u, 199u, 200u}) {
@@ -163,6 +286,8 @@ void frames() {
 int main() {
     buttons();
     protocol();
+    sound_checks();
+    transfers();
     frames();
-    std::puts("Controls, PCM, wire recovery and 16 display modes passed");
+    std::puts("Controls, PCM, wire recovery and 15 display modes passed");
 }

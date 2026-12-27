@@ -1,4 +1,5 @@
-#include "Screen.hpp"
+#include "Stripes.hpp"
+#include <utility>
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
@@ -12,9 +13,9 @@ namespace screen {
 namespace {
 constexpr gpio_num_t dc = GPIO_NUM_4, cs = GPIO_NUM_5, sck = GPIO_NUM_6,
                      mosi = GPIO_NUM_7, reset = GPIO_NUM_8, backlight = GPIO_NUM_15;
-constexpr int rows = 10;
-static_assert(height % rows == 0 && height + 2*gap == 320);
-Pixel *frame, *stripe;
+static_assert(height + 2*gap == 320);
+Pixel *frame, *stripe, *previous;
+bool presented;
 esp_lcd_panel_handle_t panel;
 SemaphoreHandle_t sent;
 bool complete(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
@@ -33,6 +34,8 @@ void init() {
     stripe = static_cast<Pixel *>(heap_caps_malloc(width*rows*sizeof(Pixel),
                                                   MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
     ESP_ERROR_CHECK(sent && stripe && frame ? ESP_OK : ESP_ERR_NO_MEM);
+    previous = static_cast<Pixel *>(heap_caps_malloc(width*height*sizeof(Pixel),
+                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     spi_bus_config_t bus{};
     bus.mosi_io_num = mosi;
     bus.miso_io_num = -1;
@@ -63,13 +66,15 @@ void init() {
 
 void present(const View &view) {
     render(frame, view);
-    for (int y=0; y<height; y+=rows) {
+    changed_stripes(frame, presented ? previous : nullptr, [](int y, const Pixel *pixels) {
         for (int i=0; i<width*rows; ++i)
-            stripe[i] = __builtin_bswap16(frame[y*width+i]);
+            stripe[i] = __builtin_bswap16(pixels[i]);
         ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, width, y+rows, stripe));
         // esp_lcd returns before DMA is done. Reuse only after the callback.
         ESP_ERROR_CHECK(xSemaphoreTake(sent, pdMS_TO_TICKS(250)) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT);
-    }
-    ESP_ERROR_CHECK(gpio_set_level(backlight, 1));
+    });
+    if (previous) std::swap(frame, previous);
+    if (!presented) ESP_ERROR_CHECK(gpio_set_level(backlight, 1));
+    presented = true;
 }
 } // namespace screen

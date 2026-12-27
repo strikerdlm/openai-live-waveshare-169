@@ -38,7 +38,13 @@ Use a headset at low volume to avoid feedback. Select it as the computer's defau
 .venv\Scripts\python.exe tools/bridge.py $port
 ```
 
-The bridge uses 48 kHz mono host streams and converts to 24 kHz over USB. Try `--rate 24000` if both host devices support that rate. Hold BOOT while idle for the local SDK tone and mic test. The level bars should respond. A successful loop verifies that the callbacks ran. A zero or constant mic reading warrants a wiring or audio-device check. The test sends no audio to OpenAI. Press Ctrl+C before flashing.
+The bridge uses 48 kHz mono host streams and converts to 24 kHz over USB. Try `--rate 24000` if both host devices support that rate. Hold BOOT while idle for the [guided sound check](../README.md#guided-sound-check). The test sends no audio to OpenAI.
+
+1. Stay quiet through the tone. When **Speak now** appears, say a short phrase. Watch for the moving bars and a white peak marker.
+2. If the result says **Silent**, check mic permissions, mute switches, the selected input and USB delivery. The bridge path can supply zeros when audio is missing. For I²S, check wiring and channel selection. If the peak reaches **0 dBFS**, reduce gain or move farther from the mic.
+3. Hold BOOT to repeat or tap to return. The meter resets on each run. Confirm you heard the tone separately. A completed test only confirms the local callbacks ran, and background noise or speaker leakage can register on the meter.
+
+Press Ctrl+C before flashing.
 
 ## 4. Prepare a private flash image
 

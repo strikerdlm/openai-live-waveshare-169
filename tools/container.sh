@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(mktemp -d)"
 tar -C /src --exclude=.git --exclude=__pycache__ -cf - \
-    main sdk tools tests CMakeLists.txt sdkconfig.defaults partitions.csv dependencies.lock preview.png | tar -xf -
+    main sdk tools tests CMakeLists.txt sdkconfig.defaults partitions.csv dependencies.lock preview.png sound-check.png | tar -xf -
 # Git for Windows may have expanded LF in SDK patches. Apply the original LF patches.
 sed -i 's/\r$//' sdk/packages/peer/patches/*.patch
 python -m pip install --disable-pip-version-check 'idf-component-manager==2.5.2'

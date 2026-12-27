@@ -7,6 +7,7 @@ class Button {
     bool raw = false, down = false, used = false, armed = false;
     uint32_t changed = 0, since = 0;
 public:
+    bool engaged() const { return raw || down; }
     Press update(bool pressed, uint32_t now) {
         if (pressed != raw) { raw = pressed; changed = now; }
         if (now - changed < 35) return Press::None;

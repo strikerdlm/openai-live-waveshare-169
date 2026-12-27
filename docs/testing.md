@@ -5,13 +5,23 @@
 | Check | Evidence | Boundary |
 | --- | --- | --- |
 | Host C++ | Two CTest targets with AddressSanitizer and UBSan, using the production renderer, button debounce and session controller | Fake SDK calls exercise start gating, overlapping captions, local mute, reconnect, disconnect, expiry, diagnostic, and confirmed versus unconfirmed close. |
-| Display | Sixteen modes at 240 × 280, rounded-corner mask, long words, extended Latin, malformed UTF-8 and 200 deterministic random captions | [Preview](../preview.png) comes from RGB565 output. The panel requires an optical check. |
+| Display | Fifteen modes at 240 × 280, rounded-corner mask, long words, extended Latin, malformed UTF-8 and 200 deterministic random captions | Both [call](../preview.png) and [sound check](../sound-check.png) previews are compared byte for byte against RGB565 renders converted to PNG. The panel requires an optical check. |
 | Audio | PCM limits, damaged/fragmented packets, C++ and Python byte agreement, mocked streams, 150 synthetic frames and variable block sizes | No measurement of USB throughput, speaker quality, feedback, echo or real-time jitter. |
 | Credentials | Dummy USB and I²S images with non-ASCII and quoted input, byte limits, NVS structure and ESP-IDF integrity checker | Does not access a real key or probe the flash on a device. |
 | Upstream | SDK's 25 host regression tests with the pinned source | Includes portable protocol and other example tests. This is separate from a connected WebRTC session. |
 | Firmware | ESP-IDF v5.5.6, ESP32-S3, 16 MB flash, 8 MB octal PSRAM at 80 MHz, esp_audio_codec 2.4.1 | Image SHA-256 trailer, partition bounds, flash file allowlist, console configuration and certificate bundle checked by [bundle.py](../tools/bundle.py). |
 
 The Windows desktop tools were also exercised with Python 3.13. Repeat the Python tests after generating the C++ fixture `build-host/packet.bin` with CTest. For the complete test path use [the Docker build](../README.md). The container's package output intentionally excludes test data and private NVS. Build timestamps and paths can change digests between compilations. Keep the matching local SHA256SUMS with each build.
+
+## Sound check and display
+
+The [Zoom R12 meter](https://zoomcorp.com/manuals/r12-en) separates current level, held peak and overload indication. The [Tascam DR-05X manual](https://cf.tascam.com/wp-content/uploads/downloads/products/tascam/dr-05x/e_dr-05x_rm_vf.pdf) uses a −12 dB reference for input adjustment. Pocket Live uses one mono meter and resets the peak for each local check. Its scale covers roughly −60 to 0 dBFS in 2 dB steps, with one segment for quieter nonzero input. Magnitudes of 32767 or 32768 trigger the gain warning. A single such sample cannot prove analog clipping.
+
+The [pinned SDK diagnostic](https://github.com/openai/openai-live-esp32/blob/4d7aacd963479d09f14b685946e8e4d0c42b8fa2/components/live_esp32/live_esp32.cpp#L1599-L1689) runs 150 reads of 480 samples at 24 kHz. Progress follows successful reads, independent of wall time. Frames 0–24 are quiet, 25–74 play the tone and 75–149 feed the held peak. Recheck these boundaries and the RMS status format when updating the SDK. The mic can still pick up delayed output. No speech detection or recording is involved.
+
+The sound check targets a 50 ms refresh. Other modes retain their previous cadence. A second 134,400-byte frame in PSRAM lets the driver skip identical ten-row stripes, with full transfers on first draw or if allocation fails. Each [ESP-IDF LCD transfer](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32s3/api-reference/peripherals/lcd/index.html) still finishes before the DMA buffer is reused.
+
+Run `ctest --test-dir build-host -V` after the host build to see the stripe count for 60 synthetic refreshes. The test reconstructs every frame, checks pixel equality and requires fewer than half the full-frame transfers. This measures pixel traffic only. On hardware, check for tearing, audio gaps, control lag and available PSRAM during a call.
 
 ## Known upstream warnings
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SoundCheck.hpp"
 #include <cstdint>
 
 namespace screen {
@@ -21,6 +22,8 @@ struct View {
     bool assistant = false;
     const char *detail = "";
     uint32_t call_ms = 0, muted_ms = 0; // Result screen only.
+    sound_check::Reading check{};
+    bool diagnostic_error = false;
     unsigned ending_in = 0; // Seconds left during the final warning, zero otherwise.
 };
 

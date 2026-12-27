@@ -6,9 +6,10 @@
 #include <cstdio>
 #include <cstring>
 
-// Only the UI task owns this state. The SDK synchronizes the two snapshots.
+// UI-owned except for the atomic meter shared with the SDK audio reader.
 struct Session {
     using Mode = screen::Mode;
+    sound_check::Meter meter;
     live_esp32_status_t status{};
     live_transcript_t transcript{};
     bool configured = false, i2s = false, online = false, timed = false;
@@ -25,6 +26,8 @@ struct Session {
         audio::mute(false);
         status = {};
         epoch = losses;
+        checking = check;
+        meter.reset(check);
         auto err = check ? live_esp32_audio_test() : live_esp32_start();
         if (err != ESP_OK) {
             audio::mute(true);
@@ -33,7 +36,6 @@ struct Session {
             ended = now;
             return;
         }
-        checking = check;
         since = now;
         call_ms = muted_ms = 0;
         stop_reason = "";
@@ -54,10 +56,15 @@ struct Session {
         live_esp32_stop();
     }
 
-    void update(Press input, uint32_t now) {
+    void update(Press input, uint32_t now, bool engaged=false) {
         live_esp32_status(&status);
         if (!running) {
-            if (result && now-ended >= 8000) result = false;
+            // Never turn a tap on a local test result into a paid call.
+            if (result && checking && input == Press::Tap) {
+                result = false;
+                return;
+            }
+            if (result && !(checking && engaged) && now-ended >= 8000) result = false;
             if (input == Press::Hold && audio::ready()) start(true, now);
             else if (input == Press::Tap) {
                 if (!configured) { demo = !demo; result = false; }
@@ -118,6 +125,7 @@ struct Session {
             v.mode = stopping ? Mode::Stopping : checking ? Mode::Check :
                      !status.active ? Mode::Starting : muted ? Mode::Muted :
                      status.standby ? Mode::Standby : Mode::Live;
+            if (v.mode == Mode::Check) v.check = meter.reading();
             if (!checking && status.active && status.transcript_has_text) {
                 live_esp32_transcripts(&transcript);
                 for (unsigned i=transcript.count; i>0; --i) {
@@ -131,6 +139,8 @@ struct Session {
         } else if (result) {
             v.mode = error ? Mode::Error : checking ? Mode::Checked : Mode::Ended;
             v.detail = message;
+            v.diagnostic_error = checking && error;
+            if (v.mode == Mode::Checked) v.check = meter.reading();
             if (v.mode == Mode::Ended) {
                 v.call_ms = call_ms;
                 v.muted_ms = muted_ms;

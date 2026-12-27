@@ -9,9 +9,9 @@ def chunk(tag, data):
     return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
 
 
-def render(folder):
+def render(folder, names=("screen-05", "screen-08", "screen-09")):
     width, height = 240, 280
-    frames = [(folder / f"screen-{i:02}.rgb565").read_bytes() for i in (5, 8, 9)]
+    frames = [(folder / f"{name}.rgb565").read_bytes() for name in names]
     rows = bytearray()
     for y in range(height):
         rows.append(0)
@@ -27,3 +27,5 @@ def render(folder):
 
 if __name__ == "__main__":
     Path(sys.argv[2]).write_bytes(render(Path(sys.argv[1])))
+    if len(sys.argv) > 3:
+        Path(sys.argv[3]).write_bytes(render(Path(sys.argv[1]), ("tone", "screen-13", "screen-14")))
