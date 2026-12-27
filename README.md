@@ -63,6 +63,12 @@ Release BOOT before reset. Idle never starts a call automatically. During **Stan
 
 During the final 30 seconds the header switches from elapsed time to **Ends in**, including while connecting, muted or in standby. The last ten seconds appear in coral. Captions and controls stay in place. After a local stop the screen shows what triggered it (BOOT, audio loss, Wi-Fi loss or the time limit) and whether Live confirmed closure. The countdown uses the device clock and does not estimate billable time.
 
+### Local call recap
+
+For eight seconds after a normal or locally requested close, **Call ended** shows the local duration and total time you explicitly muted the microphone. The amber share of the bar shows the fraction muted. Durations display whole seconds after adding all mute intervals. The bar uses milliseconds.
+
+Timing starts when the SDK accepts the request, includes setup and standby, and ends at the first local stop request or observed remote close. Waiting for confirmation adds no time. An unmuted interval can include silence. The counters stay in device memory and cannot establish speech time, transmission or billing. Sound checks and errors keep their own screens.
+
 The [Live API](https://developers.openai.com/api/docs/guides/live) and delegated Responses requests may incur charges. The defaults in [App.cpp](main/App.cpp) match the pinned SDK's `gpt-live-1.2` and `gpt-6-luna`. Availability depends on your project. Camera, instant connect, web search and automatic paid calls are disabled.
 
 ## License

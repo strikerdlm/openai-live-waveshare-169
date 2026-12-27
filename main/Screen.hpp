@@ -20,6 +20,7 @@ struct View {
     const char *caption = "";
     bool assistant = false;
     const char *detail = "";
+    uint32_t call_ms = 0, muted_ms = 0; // Result screen only.
     unsigned ending_in = 0; // Seconds left during the final warning, zero otherwise.
 };
 
