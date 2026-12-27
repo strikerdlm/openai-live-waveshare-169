@@ -1,4 +1,5 @@
 #include "Screen.hpp"
+#include "WifiSignal.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstdio>
@@ -135,7 +136,8 @@ Copy copy(const View &v) {
     case Mode::Wifi: return {"Connecting", "Wi-Fi", "Looking for the saved 2.4 GHz network.", "Hold for audio check", blue};
     case Mode::Clock: return {"Setting time", "Wi-Fi connected", "Waiting for network time. Check access to NTP.", "Hold for audio check", blue};
     case Mode::Usb: return {"USB audio", "Connect a computer", "Run bridge.py with your board's serial port to use a headset.", "Waiting for bridge", yellow};
-    case Mode::Ready: return {"Ready", route, "Tap BOOT to start a voice session. Your mic is off.", "Hold for audio check", mint};
+    case Mode::Ready: return {"Ready", v.i2s ? "I2S audio · Mic off" : "USB audio · Mic off",
+                              "Tap BOOT to start", "Hold for audio check", mint};
     case Mode::Starting: return {"Connecting", route, "Opening a Live session. Your microphone will turn on.", "Hold to cancel", blue};
     case Mode::Muted: return {"Muted", "Microphone off", "You can still hear the assistant.", "Tap to talk  ·  Hold to end", yellow};
     case Mode::Stopping: return {"Ending", "Microphone off", "Waiting for the session to close.", "Please wait", gray};
@@ -148,6 +150,71 @@ Copy copy(const View &v) {
     }
     return {"", "", "", "", gray};
 }
+
+Pixel signal_color(unsigned bars) {
+    return bars == 3 ? mint : bars == 2 ? yellow : bars == 1 ? coral : gray;
+}
+
+void signal_graph(Canvas &canvas, const WifiSignal &signal) {
+    constexpr int top = 115, bottom = 157;
+    // Fixed scale from -90 to -40 dBm. Only clip the plot, never the readout.
+    auto row = [](int dbm) {
+        return bottom - (std::clamp(dbm, -90, -40)+90)*(bottom-top)/50;
+    };
+    for (int x=18; x<=221; x+=5) {
+        canvas.dot(x, row(WifiSignal::strong), line);
+        canvas.dot(x, row(WifiSignal::strong)+1, line);
+    }
+    for (int i=0; i<WifiSignal::size; ++i) {
+        const int sample = signal.samples[i];
+        if (!sample) continue;
+        const int x = 18 + 7*i, y = row(sample);
+        const int prev = i ? signal.samples[i-1] : 0;
+        const int start = prev ? row(prev) : y;
+        // Walk columns and fill steep steps so adjacent samples stay connected.
+        int previous = start;
+        for (int dx=prev ? -6 : 0; dx<=0; ++dx) {
+            // Interpolate in sevenths of a pixel for soft edges on gentle slopes.
+            const int scaled = 7*y + (y-start)*dx;
+            const int current = scaled/7, fraction = (scaled%7)*2;
+            for (int j=current+1; j<=bottom; ++j)
+                canvas.dot(x+dx, j, blend(bg, blue, 1 + (bottom-j)*5/(bottom-top)));
+            canvas.dot(x+dx, current-1, blend(bg, blue, 15-fraction));
+            canvas.dot(x+dx, current+1, blend(bg, blue, fraction));
+            for (int j=std::min(current,previous); j<=std::max(current,previous); ++j)
+                canvas.dot(x+dx, j, blue);
+            previous = current;
+        }
+        if (i == WifiSignal::size-1) {
+            for (int dy=-5; dy<=5; ++dy) for (int dx=-5; dx<=5; ++dx) {
+                int radius2 = dx*dx + dy*dy;
+                if (radius2 <= 25)
+                    canvas.dot(x+dx, y+dy, radius2 <= 10 ? signal_color(signal.bars) : bg);
+            }
+        }
+    }
+}
+
+void ready_panel(Canvas &canvas, const View &v, const Copy &c) {
+    const WifiSignal empty{};
+    const WifiSignal &signal = v.signal ? *v.signal : empty;
+    canvas.centered(73, font28, c.title, white);
+    const char *label = signal.bars == 3 ? "Wi-Fi · Strong" :
+                        signal.bars == 2 ? "Wi-Fi · Fair" :
+                        signal.bars == 1 ? "Wi-Fi · Weak" : "Wi-Fi · Online";
+    char value[16] = "-- dBm";
+    if (signal.latest())
+        std::snprintf(value, sizeof value, "%d dBm", signal.latest());
+    canvas.text(18, 101, font16, label, signal_color(signal.bars));
+    canvas.text(222-measure(font16, value), 101, font16, value, white);
+    signal_graph(canvas, signal);
+    canvas.text(18, 180, font16, "Last 30 s", gray);
+    canvas.text(188, 180, font16, "Now", gray);
+    canvas.centered(207, font18, c.body, white);
+    canvas.centered(230, font16, c.label, gray);
+    canvas.centered(265, font16, c.hint, gray);
+}
+
 } // namespace
 
 void render(Pixel *pixels, const View &v) {
@@ -169,7 +236,16 @@ void render(Pixel *pixels, const View &v) {
         std::snprintf(time, sizeof time, "%02u:%02u", v.seconds/60 % 100, v.seconds % 60);
         canvas.text(148, 28, font16, time, gray);
     }
-    for (int i=0; i<3; ++i) canvas.bar(201+7*i, 26-i*2, 2+i*2, v.wifi ? mint : line);
+    // Views without a monitor retain the original connection-only icon.
+    const unsigned bars = v.signal ? v.signal->bars : 3;
+    for (unsigned i=0; i<3; ++i) {
+        if (v.wifi && !bars) canvas.bar(201+7*i, 24, 1, gray);
+        else canvas.bar(201+7*i, 26-i*2, 2+i*2, v.wifi && i<bars ? signal_color(bars) : line);
+    }
+    if (v.mode == Mode::Ready) {
+        ready_panel(canvas, v, c);
+        return;
+    }
     canvas.centered(73, font28, c.title, white);
     if (v.mode == Mode::Ended && v.call_ms) {
         const unsigned call = v.call_ms / 1000;

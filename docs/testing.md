@@ -17,6 +17,15 @@ The Windows desktop tools were also exercised with Python 3.13. Repeat the Pytho
 
 The pinned libSRTP and usrsctp sources emit integer format warnings. The ESP-IDF linker warns that `pthread_rwlockattr_init` and `pthread_rwlockattr_destroy` are unimplemented. The [SDK preparation step](https://github.com/openai/openai-live-esp32/blob/4d7aacd963479d09f14b685946e8e4d0c42b8fa2/tools/prepare_peer.py) uses default (NULL) attributes for the actual locks. The warning calls remain in the third-party lifecycle code. The linker produced a valid image. Repeated setup and teardown still need to be exercised on hardware.
 
+## Wi-Fi signal
+
+The Ready trace adapts the [NetAlly Wi-Fi link graph](https://www.netally.com/user-guides/cyberscope-air/Content/B_Testing-Applications/AutoTest/Wi-Fi/Wi-Fi-Profile-Test-Results.htm) to the 240-pixel panel. [Cisco’s 8821 voice handset guidance](https://www.cisco.com/c/en/us/support/docs/collaboration-endpoints/wireless-ip-phone-8821/217219-troubleshoot-cp-8821-wireless-phones.html) informed the dotted −67 dBm reference. The fair/weak boundary and hysteresis are Pocket Live display choices.
+
+- The first valid reading gives three bars at −67 dBm or higher, two from −75 through −68 and one below −75. Each threshold then moves 2 dB in the direction of change to reduce flicker. For example, strong drops to fair at −70 and returns at −65. The number and trace use raw readings.
+- The graph spans −90 to −40 dBm. More extreme readings stay visible numerically. The display task reads the [last beacon RSSI](https://docs.espressif.com/projects/esp-idf/en/release-v5.5/esp32s3/api-reference/network/esp_wifi.html#_CPPv421esp_wifi_sta_get_rssiPi) at an existing refresh about once per second after IP acquisition. No scans or additional redraws are requested. Only the last 30 samples are kept in RAM.
+- Host tests cover timer rollover, sampling frequency, threshold chatter, missing samples, out-of-range values, disconnects between draws, and history eviction. A pixel comparison checks that signal changes during a captioned call with a countdown stay inside the icon.
+- On the board, compare Ready near the router and farther away. Check that the numeric value and graph respond without repeated bar changes near a threshold. Interrupt Wi-Fi, reconnect and verify the previous trace is gone. During a call check audio continuity, button latency and caption readability as reception changes.
+
 ## First physical checks still pending
 
 1. Confirm board model and power, boot into Setup and verify the panel window, color order and BOOT response.

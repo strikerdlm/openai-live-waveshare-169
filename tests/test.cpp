@@ -1,6 +1,7 @@
 #include "Controls.hpp"
 #include "Screen.hpp"
 #include "Settings.hpp"
+#include "WifiSignal.hpp"
 #include "Wire.hpp"
 #include <array>
 #include <cassert>
@@ -51,6 +52,117 @@ void buttons() {
     assert(!s.valid());
 }
 
+void signal_sampling() {
+    WifiSignal signal;
+    for (int value : {-128, 0, 1, INT32_MIN, INT32_MAX}) {
+        signal.append(value);
+        assert(!signal.bars && !signal.latest());
+    }
+    signal.append(-67);
+    assert(signal.bars==3);
+    for (int value : {-68, -69, -67, -68}) {
+        signal.append(value);
+        assert(signal.bars==3 && signal.latest()==value);
+    }
+    for (int value : {-70, -66, -77, -72}) {
+        signal.append(value);
+        assert(signal.bars==2);
+    }
+    signal.append(-78);
+    assert(signal.bars==1);
+    signal.append(-74);
+    assert(signal.bars==1);
+    signal.append(-73);
+    assert(signal.bars==2);
+    signal.append(-65);
+    assert(signal.bars==3);
+    signal.append(-100);
+    assert(signal.bars==1);
+    signal.append(0);
+    signal.append(-75);
+    assert(signal.bars==2);
+    for (int i=1; i<=40; ++i) signal.append(-i);
+    for (int i=0; i<30; ++i) assert(signal.samples[i]==-11-i);
+
+    WifiMonitor monitor;
+    int reads = 0, dbm = -48;
+    auto sample = [&] { ++reads; return dbm; };
+    const uint32_t start = UINT32_MAX-500;
+    const auto &view = monitor.update(false,0,start,sample);
+    assert(reads==0 && !view.latest());
+    for (unsigned i=0; i<1000; ++i) monitor.update(true,0,start+i,sample);
+    assert(reads==1 && view.latest()==-48);
+    dbm = -81;
+    monitor.update(true,0,start+1000,sample);
+    assert(reads==2 && view.samples[28]==-48 && view.latest()==-81);
+    monitor.update(true,0,start+4000,sample);
+    assert(reads==3 && view.samples[26]==-81 && !view.samples[27] && !view.samples[28]);
+    dbm = 0;
+    monitor.update(true,0,start+5000,sample);
+    assert(reads==4 && !view.bars && !view.latest() && view.samples[28]==-81);
+    dbm = -67;
+    monitor.update(true,1,start+5010,sample); // Reconnected between UI draws.
+    assert(reads==5 && view.bars==3);
+    for (int i=0; i<29; ++i) assert(!view.samples[i]);
+    monitor.update(false,2,start+5020,sample);
+    assert(reads==5 && !view.latest() && !view.bars);
+    monitor.update(true,2,start+5030,sample);
+    monitor.update(true,2,start+60000,sample);
+    assert(reads==7 && view.latest()==-67);
+    for (int i=0; i<29; ++i) assert(!view.samples[i]);
+}
+
+void signal_rendering() {
+    WifiSignal signal;
+    std::vector<Pixel> frame(width*height);
+    View v{Mode::Live};
+    v.signal = &signal;
+    v.wifi = true;
+    v.ending_in = 7;
+    v.caption = "The header must not move this caption.";
+    render(frame.data(),v);
+    const auto original = frame;
+    auto check = [&](int dbm, int bars, Pixel color) {
+        signal.append(dbm);
+        render(frame.data(),v);
+        for (int i=0; i<3; ++i)
+            assert(frame[(26-i*2)*width+201+7*i]==(i<bars ? color : rgb(39,54,71)));
+        for (int y=0; y<height; ++y) for (int x=0; x<width; ++x)
+            if (x<199 || x>217 || y<16 || y>28)
+                assert(frame[y*width+x]==original[y*width+x]);
+    };
+    check(-55,3,rgb(74,236,196));
+    check(-71,2,rgb(255,197,99));
+    check(-90,1,rgb(255,127,122));
+    signal.append(0);
+    render(frame.data(),v);
+    for (int i=0; i<3; ++i) {
+        assert(frame[24*width+201+7*i]==rgb(161,181,202));
+        assert(frame[21*width+201+7*i]==frame[0]);
+    }
+    v.wifi = false;
+    check(-55,0,0);
+
+    v = View{Mode::Ready};
+    v.wifi = v.i2s = true;
+    v.signal = &signal;
+    signal = {};
+    render(frame.data(),v);
+    auto empty = frame;
+    signal.append(-127);
+    signal.append(0);
+    signal.append(-1);
+    render(frame.data(),v);
+    for (int y=109; y<=162; ++y) {
+        assert(frame[y*width+214]==empty[y*width+214]); // No line over a missing read.
+        assert(frame[y*width+18]==empty[y*width+18]);   // No invented history.
+    }
+    assert(frame[157*width+207]==rgb(126,174,255));
+    assert(frame[115*width+221]==rgb(74,236,196));
+    for (int i=0; i<30; ++i) signal.append(i%2 ? -127 : -1);
+    render(frame.data(),v);
+}
+
 void protocol() {
     using namespace wire;
     assert(checksum(reinterpret_cast<const uint8_t *>("123456789"), 9) == 0x31c3);
@@ -91,10 +203,15 @@ void frames() {
     constexpr size_t area = width*height;
     std::vector<Pixel> storage(area+2,0xdead);
     Pixel *frame = storage.data()+1;
+    WifiSignal signal;
+    for (int dbm : {-69,-70,-71,-69,-67,-63,-61,-60,-61,-62,-68,-72,-73,-72,-67,
+                    -65,-64,-62,-63,-66,-66,-64,-58,-56,-54,-55,-58,-59,-57,-56})
+        signal.append(dbm);
     for (int mode=0; mode<=int(Mode::Checked); ++mode) {
         View v{};
         v.mode = Mode(mode);
         v.wifi = mode >= int(Mode::Clock);
+        v.signal = &signal;
         v.level = 8300;
         v.seconds = mode >= int(Mode::Standby) && mode <= int(Mode::Ended) ? 38 : 0;
         v.detail = "The session has ended.";
@@ -162,6 +279,8 @@ void frames() {
 }
 int main() {
     buttons();
+    signal_sampling();
+    signal_rendering();
     protocol();
     frames();
     std::puts("Controls, PCM, wire recovery and 16 display modes passed");
