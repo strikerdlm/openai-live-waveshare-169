@@ -40,6 +40,14 @@ Use a headset at low volume to avoid feedback. Select it as the computer's defau
 
 The bridge uses 48 kHz mono host streams and converts to 24 kHz over USB. Try `--rate 24000` if both host devices support that rate. Hold BOOT while idle for the [guided sound check](../README.md#guided-sound-check). The test sends no audio to OpenAI.
 
+Add `--stats` to the bridge command to troubleshoot choppy audio. When the board goes idle, the watchdog expires or you quit during an active run, the terminal prints one line for that run. Muting and resuming keep the same counters.
+
+- **Mic blocks dropped** counts 20 ms blocks displaced from the four-block host queue. Intentional flushes on mute and epoch changes are excluded.
+- **Speaker trimmed** shows how much playback the bridge discarded to keep at most 120 ms queued. Regular quiet periods and partial packets padded with silence are fine.
+- **Input overflow** and **output underflow** count callbacks flagged by [PortAudio](https://portaudio.com/docs/v19-doxydocs/portaudio_8h.html). Flags give no exact duration. Frequent flags are a reason to check CPU load and try the other supported host rate.
+
+The summary stays on this computer. The bridge writes no audio files. Zero counts cannot rule out board, USB or network problems.
+
 1. Stay quiet through the tone. When **Speak now** appears, say a short phrase. Watch for the moving bars and a white peak marker.
 2. If the result says **Silent**, check mic permissions, mute switches, the selected input and USB delivery. The bridge path can supply zeros when audio is missing. For I²S, check wiring and channel selection. If the peak reaches **0 dBFS**, reduce gain or move farther from the mic.
 3. Hold BOOT to repeat or tap to return. The meter resets on each run. Confirm you heard the tone separately. A completed test only confirms the local callbacks ran, and background noise or speaker leakage can register on the meter.
