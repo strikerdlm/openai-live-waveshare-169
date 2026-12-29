@@ -81,10 +81,43 @@ class AudioStats:
                 f" | output underflow flags {self.output_underflows}")
 
 
+def playback_db(value):
+    db = float(value)
+    if not -60 <= db <= 0:
+        raise ValueError("speaker level must be between -60 and 0 dB")
+    return db
+
+
+class Playback:
+    """Attenuate board PCM before resampling, outside the audio callback."""
+
+    def __init__(self, db, soft_start):
+        self.gain = 10 ** (playback_db(db) / 20)
+        self.soft_start = soft_start
+        self.restart()
+
+    def restart(self):
+        self.remaining = SAMPLES if self.soft_start else 0
+
+    def apply(self, data):
+        if not self.remaining and self.gain == 1:
+            return data
+        samples = array("h", data)
+        for i, value in enumerate(samples):
+            gain = self.gain
+            if self.remaining:
+                # First 20 ms of accepted 24 kHz samples, across packet boundaries.
+                gain *= (SAMPLES - self.remaining) / (SAMPLES - 1)
+                self.remaining -= 1
+            samples[i] = round(value * gain)
+        return samples.tobytes()
+
+
 class Bridge:
     """Only board control packets can open the local mic. Drop queued audio on state changes."""
 
-    def __init__(self, sound, rate, stats=False):
+    def __init__(self, sound, rate, stats=False, speaker_db=0, soft_start=False):
+        self.playback = Playback(speaker_db, soft_start)
         self.stats = AudioStats() if stats else None
         self.sound = sound
         self.rate = rate
@@ -119,6 +152,7 @@ class Bridge:
                 self.stats = AudioStats()
         params = dict(samplerate=self.rate, blocksize=self.rate//50, channels=1, dtype="int16")
         if state != IDLE and self.speaker is None:
+            self.playback.restart()
             self.speaker = self.sound.RawOutputStream(callback=self.play, **params)
             self.speaker.start()
         if state == CAPTURE:
@@ -145,6 +179,7 @@ class Bridge:
 
     def speaker_packet(self, epoch, data):
         if self.state != IDLE and epoch == self.epoch:
+            data = self.playback.apply(data)
             samples = upsample(data) if self.rate == 48000 else data
             with self.lock:
                 self.outputs.extend(samples)
@@ -168,7 +203,7 @@ class Bridge:
             self.control(0, IDLE, now)
 
 
-def run(port, rate, stats=False):
+def run(port, rate, stats=False, speaker_db=0, soft_start=False):
     import serial
     import sounddevice as sd
     import sys
@@ -176,13 +211,15 @@ def run(port, rate, stats=False):
         raise SystemExit("Use a little-endian audio host.")
     for check in (sd.check_input_settings, sd.check_output_settings):
         check(channels=1, samplerate=rate, dtype="int16")
-    bridge = Bridge(sd, rate, stats)
+    bridge = Bridge(sd, rate, stats, speaker_db, soft_start)
     decoder = Decoder()
     link = serial.Serial(port=None, baudrate=921600, timeout=0.004, write_timeout=0.2)
     link.dtr = link.rts = False
     link.port = port
     link.open()
     print("USB audio ready. Tap BOOT on the board to start. Ctrl+C quits.")
+    if speaker_db or soft_start:
+        print(f"USB playback {speaker_db:g} dB | 20 ms fade-in {'on' if soft_start else 'off'}")
     next_heartbeat = 0
     try:
         while True:
@@ -211,8 +248,12 @@ if __name__ == "__main__":
                         help="Host audio rate. The board always uses 24 kHz.")
     parser.add_argument("--stats", action="store_true",
                         help="Print host queue losses and audio flags when the board goes idle.")
+    parser.add_argument("--speaker-db", type=playback_db, default=0, metavar="DB",
+                        help="USB playback gain, -60 to 0 dB (default 0, unchanged).")
+    parser.add_argument("--soft-start", action="store_true",
+                        help="Fade in the first 20 ms of USB playback on each run.")
     args = parser.parse_args()
     try:
-        run(args.port, args.rate, args.stats)
+        run(args.port, args.rate, args.stats, args.speaker_db, args.soft_start)
     except KeyboardInterrupt:
         pass

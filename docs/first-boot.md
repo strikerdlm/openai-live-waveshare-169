@@ -40,6 +40,20 @@ Use a headset at low volume to avoid feedback. Select it as the computer's defau
 
 The bridge uses 48 kHz mono host streams and converts to 24 kHz over USB. Try `--rate 24000` if both host devices support that rate. Hold BOOT while idle for the [guided sound check](../README.md#guided-sound-check). The test sends no audio to OpenAI.
 
+### Set a quieter playback level
+
+Start with low headset volume. For example, to play the sound check and call audio at about one quarter of the original sample amplitude, run
+
+```powershell
+.venv\Scripts\python.exe tools/bridge.py $port --speaker-db -12 --soft-start
+```
+
+`--speaker-db` accepts −60 to 0 dB. Every sample is scaled by `10^(dB/20)` before host rate conversion. The optional `--soft-start` fades in the first 480 board samples (20 ms) of each run, including any initial silence. Muting the mic during a call leaves the playback level alone. Restart the bridge between runs to change settings.
+
+Both controls are off by default. Neither changes the microphone, I²S output or system volume. A digital reduction does not guarantee a safe listening level. Start with the local sound check.
+
+### Check the host queues
+
 Add `--stats` to the bridge command to troubleshoot choppy audio. When the board goes idle, the watchdog expires or you quit during an active run, the terminal prints one line for that run. Muting and resuming keep the same counters.
 
 - **Mic blocks dropped** counts 20 ms blocks displaced from the four-block host queue. Intentional flushes on mute and epoch changes are excluded.

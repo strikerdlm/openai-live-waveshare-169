@@ -132,6 +132,46 @@ class Audio(unittest.TestCase):
         b.control(2, bridge.IDLE, 1)
         self.assertFalse(b.outputs)
 
+    def test_attenuation_preserves_mic_and_frame_length(self):
+        for rate in (24000, 48000):
+            b = bridge.Bridge(Mock(), rate, stats=True, speaker_db=-20)
+            b.control(5, bridge.CAPTURE, 0)
+            raw = struct.pack("<6h", -32768, -10, 0, 4, 1000, 32767) * 80
+            expected = struct.pack("<6h", -3277, -1, 0, 0, 100, 3277) * 80
+            b.capture(raw if rate == 24000 else bridge.upsample(raw), rate//50)
+            self.assertEqual(b.read_mic(), bridge.packet(b"M", 5, raw))
+            b.speaker_packet(5, raw)
+            self.assertEqual(b.outputs, expected if rate == 24000 else bridge.upsample(expected))
+            self.assertEqual(b.stats.trimmed_samples, 0)
+
+    def test_fade_tracks_accepted_samples_and_restarts_after_idle(self):
+        for rate in (24000, 48000):
+            b = bridge.Bridge(Mock(), rate, speaker_db=-20, soft_start=True)
+            b.control(5, bridge.CAPTURE, 0)
+            # At -20 dB the 480 samples should increase from 0 to 479.
+            block = struct.pack("<h", 4790) * 480
+            b.speaker_packet(4, block)
+            b.speaker_packet(5, block[:64])
+            b.speaker_packet(5, block[64:])
+            ramp = struct.pack("<480h", *range(480))
+            self.assertEqual(b.outputs, ramp if rate == 24000 else bridge.upsample(ramp))
+            b.control(6, bridge.MUTED, 1)
+            b.speaker_packet(6, block[:2])
+            self.assertEqual(b.outputs, struct.pack("<h", 479) * (rate//24000))
+            b.expire(2.1)
+            b.speaker_packet(6, block)
+            b.control(7, bridge.CAPTURE, 3)
+            b.speaker_packet(7, block[:2])
+            self.assertEqual(b.outputs, bytes(rate//12000))
+
+    def test_playback_limits_and_default_fast_path(self):
+        raw = struct.pack("<hh", -32768, 32767)
+        self.assertIs(bridge.Playback(0, False).apply(raw), raw)
+        self.assertEqual(bridge.Playback(-60, False).apply(raw), struct.pack("<hh", -33, 33))
+        for bad in ("nan", "-inf", "inf", "-60.1", "0.01", "loud"):
+            with self.assertRaises(ValueError):
+                bridge.Playback(bad, False)
+
     def test_full_duplex_fixture(self):
         b = bridge.Bridge(Mock(), 48000)
         b.control(1, bridge.CAPTURE, 0)
