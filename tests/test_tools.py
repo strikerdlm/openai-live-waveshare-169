@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import struct
 import subprocess
@@ -73,6 +75,46 @@ class Audio(unittest.TestCase):
             self.assertEqual(b.state, bridge.IDLE)
             self.assertIsNone(b.mic)
             self.assertIsNone(b.speaker)
+
+    def test_host_stats_report_once_and_reset(self):
+        for rate in (24000, 48000):
+            output = io.StringIO()
+            with self.subTest(rate=rate), contextlib.redirect_stdout(output):
+                b = bridge.Bridge(Mock(), rate, stats=True)
+                frames = rate // 50
+                b.control(1, bridge.CAPTURE, 0)
+                for i in range(7):
+                    b.capture(bytes(frames * 2), frames, None, Mock(input_overflow=i == 2))
+                b.read_mic()
+                b.control(2, bridge.MUTED, .1)  # flush three, lose none on mute
+                b.capture(bytes(frames * 2), frames, None, Mock(input_overflow=True))
+                b.play(bytearray(frames * 2), frames)  # padded silence
+                b.play(bytearray(frames * 2), frames, None, Mock(output_underflow=True))
+                for _ in range(6):
+                    b.speaker_packet(2, bytes(960))
+                b.speaker_packet(1, bytes(960))  # stale
+                b.speaker_packet(2, bytes(240))
+                b.control(3, bridge.CAPTURE, .2)
+                self.assertNotIn("Host audio", output.getvalue())
+                b.expire(1.3)
+                b.control(4, bridge.IDLE, 2)
+                b.control(5, bridge.MUTED, 3)
+                b.control(6, bridge.IDLE, 4)
+                lines = [s for s in output.getvalue().splitlines() if s.startswith("Host audio")]
+                self.assertEqual(lines, [
+                    "Host audio | mic blocks dropped 3 | speaker trimmed 5.00 ms"
+                    " | input overflow flags 1 | output underflow flags 1",
+                    "Host audio | mic blocks dropped 0 | speaker trimmed 0.00 ms"
+                    " | input overflow flags 0 | output underflow flags 0",
+                ])
+
+    def test_host_stats_are_opt_in(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            b = bridge.Bridge(Mock(), 48000)
+            b.control(0, bridge.CAPTURE, 1)
+            b.control(0, bridge.IDLE, 2)
+        self.assertEqual(output.getvalue(), "Mic on\nMic off\n")
 
     def test_partial_audio_blocks(self):
         b = bridge.Bridge(Mock(), 24000)

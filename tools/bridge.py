@@ -6,6 +6,7 @@ import struct
 import threading
 import time
 from array import array
+from dataclasses import dataclass
 
 MAGIC = b"PL1"
 SAMPLES = 480
@@ -65,10 +66,26 @@ def upsample(data):
     return array("h", (x for sample in array("h", data) for x in (sample, sample))).tobytes()
 
 
+@dataclass
+class AudioStats:
+    captured: int = 0
+    removed: int = 0
+    input_overflows: int = 0
+    output_underflows: int = 0
+    trimmed_samples: int = 0
+
+    def summary(self, rate):
+        return (f"Host audio | mic blocks dropped {self.captured - self.removed}"
+                f" | speaker trimmed {self.trimmed_samples * 1000 / rate:.2f} ms"
+                f" | input overflow flags {self.input_overflows}"
+                f" | output underflow flags {self.output_underflows}")
+
+
 class Bridge:
     """Only board control packets can open the local mic. Drop queued audio on state changes."""
 
-    def __init__(self, sound, rate):
+    def __init__(self, sound, rate, stats=False):
+        self.stats = AudioStats() if stats else None
         self.sound = sound
         self.rate = rate
         self.epoch = self.state = self.last_control = 0
@@ -87,12 +104,19 @@ class Bridge:
         if self.mic is not None:
             self.mic.close()
             self.mic = None
+        # The mic has stopped. Account for intentional flushes here, without
+        # testing deque fullness concurrently with the audio callback.
+        if self.stats is not None:
+            self.stats.removed += len(self.inputs)
         self.inputs.clear()
         with self.lock:
             self.outputs.clear()
         if state == IDLE and self.speaker is not None:
             self.speaker.close()
             self.speaker = None
+            if self.stats is not None:
+                print(self.stats.summary(self.rate), flush=True)
+                self.stats = AudioStats()
         params = dict(samplerate=self.rate, blocksize=self.rate//50, channels=1, dtype="int16")
         if state != IDLE and self.speaker is None:
             self.speaker = self.sound.RawOutputStream(callback=self.play, **params)
@@ -102,11 +126,17 @@ class Bridge:
             self.mic.start()
         print(("Mic off", "Mic on", "Muted")[state], flush=True)
 
-    def capture(self, data, frames, *_):
+    def capture(self, data, frames, timing=None, status=None):
         if self.state == CAPTURE and frames == self.rate//50:
             self.inputs.append((self.epoch, bytes(data)))
+            if self.stats is not None:
+                self.stats.captured += 1
+                if status and status.input_overflow:
+                    self.stats.input_overflows += 1
 
-    def play(self, out, frames, *_):
+    def play(self, out, frames, timing=None, status=None):
+        if self.stats is not None and status and status.output_underflow:
+            self.stats.output_underflows += 1
         # A decoded Opus packet need not end on a 20 ms host block boundary.
         with self.lock:
             data = bytes(self.outputs[:len(out)])
@@ -120,11 +150,15 @@ class Bridge:
                 self.outputs.extend(samples)
                 limit = self.rate * 2 * 120 // 1000
                 if len(self.outputs) > limit:
+                    if self.stats is not None:
+                        self.stats.trimmed_samples += (len(self.outputs) - limit) // 2
                     del self.outputs[:-limit]
 
     def read_mic(self):
         if self.state == CAPTURE and self.inputs:
             epoch, data = self.inputs.popleft()
+            if self.stats is not None:
+                self.stats.removed += 1
             if self.epoch == epoch:
                 return packet(b"M", epoch, downsample(data) if self.rate == 48000 else data)
         return b""
@@ -134,7 +168,7 @@ class Bridge:
             self.control(0, IDLE, now)
 
 
-def run(port, rate):
+def run(port, rate, stats=False):
     import serial
     import sounddevice as sd
     import sys
@@ -142,7 +176,7 @@ def run(port, rate):
         raise SystemExit("Use a little-endian audio host.")
     for check in (sd.check_input_settings, sd.check_output_settings):
         check(channels=1, samplerate=rate, dtype="int16")
-    bridge = Bridge(sd, rate)
+    bridge = Bridge(sd, rate, stats)
     decoder = Decoder()
     link = serial.Serial(port=None, baudrate=921600, timeout=0.004, write_timeout=0.2)
     link.dtr = link.rts = False
@@ -175,8 +209,10 @@ if __name__ == "__main__":
     parser.add_argument("port", help="Board USB Serial/JTAG port, e.g. COM7 or /dev/ttyACM0")
     parser.add_argument("--rate", type=int, choices=(24000, 48000), default=48000,
                         help="Host audio rate. The board always uses 24 kHz.")
+    parser.add_argument("--stats", action="store_true",
+                        help="Print host queue losses and audio flags when the board goes idle.")
     args = parser.parse_args()
     try:
-        run(args.port, args.rate)
+        run(args.port, args.rate, args.stats)
     except KeyboardInterrupt:
         pass
