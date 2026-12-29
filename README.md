@@ -51,6 +51,12 @@ python tools/bundle.py build-verified
 
 The first run downloads pinned dependencies. The output contains a bootloader, partition table, application, flash arguments and SHA-256 checksums. The [test guide](docs/testing.md) explains what is covered and how to repeat the checks. No test requires an API key.
 
+## Practice a lab annotation on the host
+
+Run `python -m tools.labnotes simulate --file private/bench.jsonl --session bench-01` from the repository root with Python 3.11 or later. Type `record p1`, enter `caption Mark a loose cable on station two.` and type `preview`. Review the proposed note, then `save p1` or `cancel`.
+
+The [lab notes guide](docs/lab-notes.md) covers reminders, timeline filters, CSV export and optional OpenAI extraction. The default simulator uses synthetic text offline. It has no access to the microphone or board. Host receipt time is approximate.
+
 ## Using a personal API key later
 
 Use this only on a device and computer you control. [OpenAI recommends keeping keys off client devices](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety). This bench design stores your key and Wi-Fi credentials in a **separate, unencrypted NVS partition**. Anyone with flash access may recover them. Use a dedicated, revocable project key with limited permissions, set usage alerts and rotate it if the device or file leaves your control. Keep the private image out of Git, CI, cloud sync and messages. For distribution, use an authenticated signaling service through the SDK's `exchange_sdp` callback.
