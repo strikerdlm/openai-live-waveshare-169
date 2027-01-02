@@ -33,3 +33,15 @@ jobs:
           cmp /tmp/dependencies.lock dependencies.lock
           python -m esptool --chip esp32s3 image_info build/pocket_live.bin
           python tools/bundle.py build-verified
+          for profile in bench-80 bench-40; do
+            bash tools/build.sh "$profile"
+            cmp /tmp/dependencies.lock dependencies.lock
+            python -m esptool --chip esp32s3 image_info "build-$profile/pocket_live.bin"
+            python tools/bundle.py "build-verified/$profile" --profile "$profile"
+          done
+      - name: Save verified firmware for the bench
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: pocket-live-firmware
+          path: build-verified/
+          if-no-files-found: error

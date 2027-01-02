@@ -214,6 +214,7 @@ Copy copy(const View &v) {
         return {"Check setup", route, v.detail, "Tap to retry", coral};
     case Mode::Check: return {"Sound check", "", "", "Local only  ·  Hold to stop", blue};
     case Mode::Checked: return {"Test ended", "", "", "Tap back  ·  Hold to retest", mint};
+    case Mode::UdpBench: return {"UDP bench", "Local network", v.detail, "Run udp_bench.py", blue};
     case Mode::Standby: return {"Standby", "Microphone on", "Speak to resume. Audio is still streaming.", controls, mint};
     case Mode::Live: return {"Live", "Microphone on", "Say hello to begin.", controls, v.assistant ? blue : mint};
     }

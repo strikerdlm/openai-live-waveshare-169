@@ -189,6 +189,17 @@ class Audio(unittest.TestCase):
 
 
 class Provisioning(unittest.TestCase):
+    def test_wifi_only_image(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wifi.bin"
+            provision.generate(path, None, SSID, PASS, "usb")
+            content = path.read_bytes()
+            self.assertEqual(len(content), provision.SIZE)
+            for value in ("ssid", "password", SSID, PASS):
+                self.assertIn(value.encode() + b"\0", content)
+            for value in (b"api_key\0", b"i2s\0", KEY.encode()):
+                self.assertNotIn(value, content)
+
     def test_private_image(self):
         with tempfile.TemporaryDirectory() as tmp:
             for route in ("usb", "i2s"):

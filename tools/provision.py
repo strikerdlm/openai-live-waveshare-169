@@ -14,7 +14,7 @@ SIZE = 0x6000
 
 
 def validate(key, ssid, password, route):
-    if not (key.startswith("sk-") and 16 <= len(key) <= 512
+    if key is not None and not (key.startswith("sk-") and 16 <= len(key) <= 512
             and all(33 <= ord(ch) <= 126 for ch in key)):
         raise ValueError("Expected a single OpenAI API key without spaces.")
     if not (1 <= len(ssid.encode()) <= 32 and 8 <= len(password.encode()) <= 63):
@@ -36,9 +36,11 @@ def generate(output, key, ssid, password, route):
             writer = csv.writer(stream)
             writer.writerow(("key", "type", "encoding", "value"))
             writer.writerow(("pocket", "namespace", "", ""))
-            for name, value in (("api_key", key), ("ssid", ssid), ("password", password)):
-                writer.writerow((name, "data", "string", value))
-            writer.writerow(("i2s", "data", "u8", int(route == "i2s")))
+            writer.writerow(("ssid", "data", "string", ssid))
+            writer.writerow(("password", "data", "string", password))
+            if key is not None:
+                writer.writerow(("api_key", "data", "string", key))
+                writer.writerow(("i2s", "data", "u8", int(route == "i2s")))
         result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-m",
                                  "esp_idf_nvs_partition_gen", "generate",
                                  "settings.csv", "device.bin", hex(SIZE)],
@@ -46,7 +48,8 @@ def generate(output, key, ssid, password, route):
         if result.returncode:
             raise RuntimeError("NVS generator failed. Install esp-idf-nvs-partition-gen==0.1.9.")
         data = (Path(tmp) / "device.bin").read_bytes()
-        if len(data) != SIZE or not all(s.encode() + b"\0" in data for s in (key, ssid, password)):
+        values = (ssid, password) if key is None else (key, ssid, password)
+        if len(data) != SIZE or not all(s.encode() + b"\0" in data for s in values):
             raise RuntimeError("NVS validation failed. No image saved.")
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as image:
@@ -55,12 +58,15 @@ def generate(output, key, ssid, password, route):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path.home()/".pocket-live"/"credentials.bin")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--wifi-only", action="store_true", help="Prepare only Wi-Fi settings for the UDP bench.")
     parser.add_argument("--audio", choices=("usb", "i2s"), default="usb")
     args = parser.parse_args()
     warnings.simplefilter("error", getpass.GetPassWarning)
     try:
-        generate(args.output, getpass.getpass("Project API key: "),
+        filename = "wifi-only.bin" if args.wifi_only else "credentials.bin"
+        output = args.output or Path.home()/".pocket-live"/filename
+        generate(output, None if args.wifi_only else getpass.getpass("Project API key: "),
                  getpass.getpass("Wi-Fi SSID: "), getpass.getpass("Wi-Fi password: "), args.audio)
     except (OSError, RuntimeError, ValueError, getpass.GetPassWarning) as exc:
         raise SystemExit(str(exc)) from None
