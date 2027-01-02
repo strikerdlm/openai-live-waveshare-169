@@ -16,10 +16,15 @@ struct Glyph {
 struct Font { const uint8_t *data; const Glyph *glyphs; };
 #include "font_data.hpp"
 
+namespace glass {
+#include "glass_data.hpp"
+}
+
 constexpr Pixel bg = rgb(10, 16, 26), white = rgb(243, 247, 255);
 constexpr Pixel gray = rgb(161, 181, 202), mint = rgb(74, 236, 196);
 constexpr Pixel blue = rgb(126, 174, 255), yellow = rgb(255, 197, 99);
 constexpr Pixel coral = rgb(255, 127, 122), line = rgb(39, 54, 71);
+constexpr Pixel inactive_signal = rgb(96, 120, 144);
 
 Pixel blend(Pixel a, Pixel b, int t) {
     auto channel = [=](int shift, int mask) {
@@ -27,6 +32,37 @@ Pixel blend(Pixel a, Pixel b, int t) {
                 + 7) / 15) << shift;
     };
     return channel(11, 31) | channel(5, 63) | channel(0, 31);
+}
+
+template<size_t N>
+void paint_spans(Pixel *out, const uint16_t (&words)[N]) {
+    const auto *p = words;
+    while (p != words + N) {
+        const unsigned command = *p++;
+        const unsigned count = 2 * (command & 0x3fff);
+        if (command & 0x8000) {
+            std::copy_n(p, count, out);
+            p += count;
+        } else if (command & 0x4000) {
+            const Pixel even = p[0], odd = p[1];
+            p += 2;
+            for (unsigned i=0; i<count; i+=2) {
+                out[i] = even;
+                out[i+1] = odd;
+            }
+        } else {
+            std::fill_n(out, count, *p++);
+        }
+        out += count;
+    }
+}
+
+template<size_t N>
+void tint_reflection(Pixel *out, const uint16_t (&mask)[N], Pixel tint) {
+    for (auto entry : mask) {
+        auto &pixel = out[entry >> 4];
+        pixel = blend(pixel, tint, entry & 15);
+    }
 }
 
 // Read one scalar. Unsupported symbols occupy one fallback glyph, never one per byte.
@@ -62,10 +98,12 @@ int measure(const Font &f, const char *p) {
 
 struct Canvas {
     Pixel *pixels;
-    void dot(int x, int y, Pixel color) {
+    void dot(int x, int y, Pixel color, int alpha = 15) {
         assert(x >= 0 && x < width && y >= 0 && y < height);
-        if (x >= 0 && x < width && y >= 0 && y < height)
-            pixels[y * width + x] = color;
+        if (x >= 0 && x < width && y >= 0 && y < height && alpha) {
+            auto &pixel = pixels[y * width + x];
+            pixel = alpha == 15 ? color : blend(pixel, color, alpha);
+        }
     }
     void bar(int x, int center, int radius, Pixel color) {
         for (int y=-radius; y<=radius; ++y) {
@@ -82,7 +120,7 @@ struct Canvas {
                     int pos = y*g.w + i;
                     uint8_t byte = f.data[g.index + pos/2];
                     int alpha = pos % 2 ? byte & 15 : byte >> 4;
-                    if (alpha) dot(x+g.dx+i, base-g.h-g.dy+y, blend(bg, color, alpha));
+                    if (alpha) dot(x+g.dx+i, base-g.h-g.dy+y, color, alpha);
                 }
             }
             x += g.advance;
@@ -227,7 +265,7 @@ Pixel signal_color(unsigned bars) {
 void signal_graph(Canvas &canvas, const WifiSignal &signal) {
     constexpr int top = 115, bottom = 157;
     // Fixed scale from -90 to -40 dBm. Only clip the plot, never the readout.
-    auto row = [](int dbm) {
+    auto row = [=](int dbm) {
         return bottom - (std::clamp(dbm, -90, -40)+90)*(bottom-top)/50;
     };
     for (int x=18; x<=221; x+=5) {
@@ -247,9 +285,9 @@ void signal_graph(Canvas &canvas, const WifiSignal &signal) {
             const int scaled = 7*y + (y-start)*dx;
             const int current = scaled/7, fraction = (scaled%7)*2;
             for (int j=current+1; j<=bottom; ++j)
-                canvas.dot(x+dx, j, blend(bg, blue, 1 + (bottom-j)*5/(bottom-top)));
-            canvas.dot(x+dx, current-1, blend(bg, blue, 15-fraction));
-            canvas.dot(x+dx, current+1, blend(bg, blue, fraction));
+                canvas.dot(x+dx, j, blue, 1 + (bottom-j)*5/(bottom-top));
+            canvas.dot(x+dx, current-1, blue, 15-fraction);
+            canvas.dot(x+dx, current+1, blue, fraction);
             for (int j=std::min(current,previous); j<=std::max(current,previous); ++j)
                 canvas.dot(x+dx, j, blue);
             previous = current;
@@ -279,17 +317,29 @@ void ready_panel(Canvas &canvas, const View &v, const Copy &c) {
     signal_graph(canvas, signal);
     canvas.text(18, 180, font16, "Last 30 s", gray);
     canvas.text(188, 180, font16, "Now", gray);
-    canvas.centered(207, font18, c.body, white);
-    canvas.centered(230, font16, c.label, gray);
-    canvas.centered(265, font16, c.hint, gray);
+    canvas.centered(201, font16, c.label, gray);
+    canvas.centered(239, font18, c.body, white);
+    canvas.centered(262, font16, c.hint, gray);
 }
 
 } // namespace
 
+void paint_glass(Pixel *pixels, bool ready, Pixel tint) {
+    paint_spans(pixels, glass::top);
+    auto *foot = pixels + glass::glass_split * width;
+    if (ready) {
+        paint_spans(foot, glass::ready_foot);
+        tint_reflection(foot + glass::ready_foot_origin, glass::ready_foot_glint, tint);
+    } else {
+        paint_spans(foot, glass::foot);
+        tint_reflection(foot + glass::foot_origin, glass::foot_glint, tint);
+    }
+}
+
 void render(Pixel *pixels, const View &v) {
-    std::fill_n(pixels, width * height, bg);
-    Canvas canvas{pixels};
     const Copy c = copy(v);
+    paint_glass(pixels, v.mode == Mode::Ready, c.color);
+    Canvas canvas{pixels};
     const bool captions = (v.mode == Mode::Live || v.mode == Mode::Muted) && v.caption[0];
     canvas.bar(25, 22, 4, mint);
     canvas.bar(32, 22, 9, mint);
@@ -309,7 +359,7 @@ void render(Pixel *pixels, const View &v) {
     const unsigned bars = v.signal ? v.signal->bars : 3;
     for (unsigned i=0; i<3; ++i) {
         if (v.wifi && !bars) canvas.bar(201+7*i, 24, 1, gray);
-        else canvas.bar(201+7*i, 26-i*2, 2+i*2, v.wifi && i<bars ? signal_color(bars) : line);
+        else canvas.bar(201+7*i, 26-i*2, 2+i*2, v.wifi && i<bars ? signal_color(bars) : inactive_signal);
     }
     if (v.mode == Mode::Ready) {
         ready_panel(canvas, v, c);
@@ -344,7 +394,6 @@ void render(Pixel *pixels, const View &v) {
         canvas.text(18, 144, font16, captions ? (v.assistant ? "Assistant" : "You") : c.label, c.color);
         canvas.paragraph(captions ? v.caption : c.body);
     }
-    for (int x=19; x<=220; ++x) canvas.dot(x, 245, line);
     canvas.centered(266, font16, c.hint, gray);
 }
 } // namespace screen

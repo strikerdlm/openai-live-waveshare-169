@@ -5,6 +5,7 @@
 #include "Wire.hpp"
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -129,7 +130,7 @@ void signal_rendering() {
         signal.append(dbm);
         render(frame.data(),v);
         for (int i=0; i<3; ++i)
-            assert(frame[(26-i*2)*width+201+7*i]==(i<bars ? color : rgb(39,54,71)));
+            assert(frame[(26-i*2)*width+201+7*i]==(i<bars ? color : rgb(96,120,144)));
         for (int y=0; y<height; ++y) for (int x=0; x<width; ++x)
             if (x<199 || x>217 || y<16 || y>28)
                 assert(frame[y*width+x]==original[y*width+x]);
@@ -139,9 +140,12 @@ void signal_rendering() {
     check(-90,1,rgb(255,127,122));
     signal.append(0);
     render(frame.data(),v);
+    std::vector<Pixel> unpainted(width*height);
+    paint_glass(unpainted.data(), false, rgb(74,236,196));
     for (int i=0; i<3; ++i) {
         assert(frame[24*width+201+7*i]==rgb(161,181,202));
-        assert(frame[21*width+201+7*i]==frame[0]);
+        const int gap = 21*width+201+7*i;
+        assert(frame[gap]==unpainted[gap]);
     }
     v.wifi = false;
     check(-55,0,0);
@@ -164,6 +168,75 @@ void signal_rendering() {
     assert(frame[115*width+221]==rgb(74,236,196));
     for (int i=0; i<30; ++i) signal.append(i%2 ? -127 : -1);
     render(frame.data(),v);
+}
+
+double luminance(Pixel pixel) {
+    auto linear = [](double channel) {
+        return channel <= .04045 ? channel / 12.92 : std::pow((channel + .055) / 1.055, 2.4);
+    };
+    return .2126 * linear((pixel >> 11) / 31.0) + .7152 * linear(((pixel >> 5) & 63) / 63.0)
+         + .0722 * linear((pixel & 31) / 31.0);
+}
+
+void glass_surfaces() {
+    constexpr Pixel mint = rgb(74,236,196), amber = rgb(255,197,99), ink = rgb(161,181,202);
+    std::vector<Pixel> base(width*height), other(base.size());
+    double minimum = 100, signal_minimum = 100;
+    for (bool ready : {false, true}) {
+        std::fill(base.begin(), base.end(), 0);
+        std::fill(other.begin(), other.end(), 0xffff);
+        paint_glass(base.data(), ready, mint);
+        paint_glass(other.data(), ready, mint);
+        assert(base == other); // The span decoder defines every pixel in each layout.
+        paint_glass(other.data(), ready, amber);
+        unsigned changed = 0;
+        for (int y=0; y<height; ++y) for (int x=0; x<width; ++x) {
+            if (other[y*width+x] != base[y*width+x]) {
+                assert(x > width / 2 && y >= 258);
+                ++changed;
+            }
+        }
+        assert(changed > 0);
+        // Use the dim secondary ink over the header, caption area and BOOT label interiors.
+        auto contrast = [&](int left, int top, int right, int bottom) {
+            for (int y=top; y<=bottom; ++y) for (int x=left; x<=right; ++x) {
+                const double ratio = (luminance(ink)+.05) / (luminance(base[y*width+x])+.05);
+                minimum = std::min(minimum, ratio);
+            }
+        };
+        contrast(48, 13, 190, 30);
+        contrast(18, 146, 221, ready ? 199 : 235);
+        contrast(22, ready ? 224 : 252, 217, 266);
+        for (int y=16; y<=28; ++y) for (int x=199; x<=217; ++x) {
+            const double ratio = (luminance(rgb(96,120,144))+.05) / (luminance(base[y*width+x])+.05);
+            signal_minimum = std::min(signal_minimum, ratio);
+        }
+    }
+    std::printf("RGB565 secondary text contrast in tested interiors: %.2f:1\n", minimum);
+    assert(minimum >= 4.5);
+    std::printf("Inactive Wi-Fi bars against glass: %.2f:1\n", signal_minimum);
+    assert(signal_minimum >= 3.0);
+
+    // Antialiased letters must mix with the actual local glass colour.
+    View view{Mode::Live};
+    paint_glass(base.data(), false, mint);
+    render(other.data(), view);
+    unsigned partial = 0;
+    for (int y=13; y<32; ++y) for (int x=50; x<140; ++x) {
+        const int i = y*width+x;
+        const Pixel bg = base[i], fg = rgb(243,247,255), pixel = other[i];
+        if (pixel == bg || pixel == fg) continue;
+        bool matched = false;
+        for (int a=1; a<15; ++a) {
+            auto channel = [&](int shift, int mask) {
+                return ((((bg>>shift)&mask)*(15-a) + ((fg>>shift)&mask)*a + 7)/15) << shift;
+            };
+            matched |= pixel == (channel(11,31) | channel(5,63) | channel(0,31));
+        }
+        assert(matched);
+        ++partial;
+    }
+    assert(partial > 0);
 }
 
 void protocol() {
@@ -418,6 +491,7 @@ int main() {
     buttons();
     signal_sampling();
     signal_rendering();
+    glass_surfaces();
     protocol();
     sound_checks();
     transfers();
