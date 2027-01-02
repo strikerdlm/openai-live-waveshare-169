@@ -31,6 +31,8 @@ struct View {
     unsigned ending_in = 0; // Seconds left during the final warning, zero otherwise.
 };
 
+// Paint the material below all foreground ink into a width × height RGB565 frame.
+void paint_glass(Pixel *pixels, bool ready, Pixel tint);
 void render(Pixel *pixels, const View &view);
 void init();
 void present(const View &view);

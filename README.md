@@ -6,6 +6,8 @@ An experimental OpenAI Live voice client for the **Waveshare ESP32-S3-LCD-1.69**
 
 These are output from the firmware renderer on a host. The board, USB timing, audio levels and live API session still need a bench test.
 
+The status bar and BOOT instructions sit on tinted glass. Two bands of light bend at the curved edges, and the lower-right reflection picks up the current action color. Ready groups the tap and hold instructions on a single surface. [Glass rendering and contrast checks](docs/testing.md#glass-controls)
+
 ## Choose an audio path
 
 The [board overview](https://docs.waveshare.com/ESP32-S3-LCD-1.69) and [schematics](https://docs.waveshare.com/ESP32-S3-LCD-1.69/Resources-And-Documents) show a buzzer but no microphone or speech playback hardware.

@@ -25,6 +25,16 @@ The meter rises immediately and falls by roughly 1.2 dB per quiet 20 ms frame. I
 
 Run `ctest --test-dir build-host -V` after the host build to see the stripe count for 60 synthetic refreshes. The test reconstructs every frame, checks pixel equality and requires fewer than half the full-frame transfers. This measures pixel traffic only. On hardware, check for tearing, audio gaps, control lag and available PSRAM during a call.
 
+### Glass controls
+
+The status bar and BOOT guide use tinted glass. On Ready, the taller guide groups both button gestures below the connection and audio readings. Captions, meter values and signal history sit on the dark content surface. Apple’s iOS 27 design notes emphasize uniform refraction and legibility. Its material guidelines place glass on the control layer and use tint to keep labels readable. [iOS 27 design refinements](https://www.apple.com/os/ios/) · [Materials](https://developer.apple.com/design/human-interface-guidelines/materials) · [Meet Liquid Glass](https://developer.apple.com/videos/play/wwdc2025/219/)
+
+At build time, the generator samples two original bands of light. A rounded bevel displaces the sample along its surface normal. A two-tap filter softens the interior, while directional highlights and a shadow define the edge. Ordered dithering smooths the gradients on the RGB565 panel. Precomputing refraction and reflections follows the method illustrated in this [optics walkthrough](https://kube.io/blog/liquid-glass-css-svg). The generator and lighting are specific to Pocket Live. [Material generator](../tools/glass.py)
+
+The two layouts share their upper pixels and together use 37,130 bytes of flash tables. Each refresh expands one layout into the existing framebuffer, tints the lower-right reflection with the current action color, then composites the foreground onto the local pixel color. The glass uses the existing display cadence and stripe comparison.
+
+The renderer tests check coverage of every pixel, the reflection’s extent, antialiased text over colored glass, and a 4.5:1 minimum contrast target for the secondary text color in the header, reading area and BOOT label interiors. The measured minimum on native RGB565 frames was 5.51:1. Inactive Wi-Fi bars measured at least 3.24:1 against the glass. The 60-refresh sound-check replay sent 320 of 1,680 possible LCD stripes. On the physical panel, check label readability at the intended backlight level and look for flicker or tearing during a call. [Contrast measurement](https://www.w3.org/TR/WCAG22/#contrast-minimum) · [Host checks](../tests/test.cpp)
+
 ## Known upstream warnings
 
 The pinned libSRTP and usrsctp sources emit integer format warnings. The ESP-IDF linker warns that `pthread_rwlockattr_init` and `pthread_rwlockattr_destroy` are unimplemented. The [SDK preparation step](https://github.com/openai/openai-live-esp32/blob/4d7aacd963479d09f14b685946e8e4d0c42b8fa2/tools/prepare_peer.py) uses default (NULL) attributes for the actual locks. The warning calls remain in the third-party lifecycle code. The linker produced a valid image. Repeated setup and teardown still need to be exercised on hardware.
