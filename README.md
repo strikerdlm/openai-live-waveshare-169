@@ -24,6 +24,10 @@ During a call the header shows three mint bars for strong reception, two amber f
 
 This is a local radio measurement. It cannot establish Internet access, latency or call quality. A weak reading never blocks or ends a call. [Signal thresholds and bench checks](docs/testing.md#wi-fi-signal)
 
+### Compare redraws with a frozen display
+
+The optional one-board UDP bench measures downlink packet loss and arrival jitter while the normal call renderer runs or the screen stays frozen. A wired computer sends one datagram every 20 ms. Both phases use synthetic captions and need only Wi-Fi credentials. Pocket Live and the reference bench use 80 MHz PSRAM. A second bench image uses 40 MHz. [Build profiles, sender command and results](docs/udp-bench.md)
+
 ## Build and test without a device
 
 Clone with the pinned [OpenAI Live SDK](https://github.com/openai/openai-live-esp32/tree/4d7aacd963479d09f14b685946e8e4d0c42b8fa2) submodule. The SDK is experimental. This project uses ESP-IDF 5.5.6.

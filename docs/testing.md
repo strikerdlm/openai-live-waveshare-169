@@ -4,7 +4,8 @@
 
 | Check | Evidence | Boundary |
 | --- | --- | --- |
-| Host C++ | Two CTest targets with AddressSanitizer and UBSan, using the production renderer, button debounce and session controller | Fake SDK calls exercise start gating, overlapping captions, local mute, reconnect, disconnect, expiry, diagnostic, and confirmed versus unconfirmed close. |
+| Host C++ | Renderer and session CTest targets with AddressSanitizer and UBSan, plus a Unix socket loopback target | Fake SDK calls exercise start gating, overlapping captions, local mute, reconnect, disconnect, expiry, diagnostic, and confirmed versus unconfirmed close. |
+| UDP bench | The Python sender drives the firmware receiver over loopback with a simulated display sink and radio. Known missing, repeated, reordered and delayed datagrams exercise loss, jitter, sender isolation and results. CI checks the resolved 80 and 40 MHz configurations and both bench images. | Measuring reception, actual redraw timing or a PSRAM clock effect requires the [one-board test](udp-bench.md). |
 | Display | Fifteen modes at 240 × 280, rounded-corner mask, long words, extended Latin, malformed UTF-8 and 200 deterministic random captions | Both [call](../preview.png) and [sound check](../sound-check.png) previews are compared byte for byte against RGB565 renders converted to PNG. The panel requires an optical check. |
 | Audio | PCM limits, damaged/fragmented packets, C++ and Python byte agreement, mocked streams, 150 synthetic frames and variable block sizes | No measurement of USB throughput, speaker quality, feedback, echo or real-time jitter. |
 | [Lab notes simulator](lab-notes.md) | Synthetic captions, explicit consent and review, duplicate and concurrent saves, clock metadata, disconnects, reminder closure, sidecar validation and CSV export | The Responses API is mocked. These tests do not connect to the audio bridge or a board. |

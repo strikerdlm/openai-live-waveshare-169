@@ -1,5 +1,5 @@
 #include "Session.hpp"
-#include "Settings.hpp"
+#include "WifiStation.hpp"
 #include "WifiSignal.hpp"
 #include "driver/gpio.h"
 #include "esp_event.h"
@@ -10,7 +10,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "live_esp32.h"
-#include "nvs_flash.h"
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -22,21 +21,6 @@ Settings settings;
 std::atomic<bool> online{}, timed{};
 std::atomic<uint32_t> associated{};
 std::atomic<uint32_t> losses{};
-
-bool load_settings() {
-    if (nvs_flash_init_partition("credentials") != ESP_OK) return false;
-    nvs_handle_t h;
-    if (nvs_open_from_partition("credentials", "pocket", NVS_READONLY, &h) != ESP_OK)
-        return false;
-    size_t k = sizeof settings.key, s = sizeof settings.ssid, p = sizeof settings.password;
-    bool ok = nvs_get_str(h, "api_key", settings.key, &k) == ESP_OK &&
-              nvs_get_str(h, "ssid", settings.ssid, &s) == ESP_OK &&
-              nvs_get_str(h, "password", settings.password, &p) == ESP_OK &&
-              nvs_get_u8(h, "i2s", &settings.i2s) == ESP_OK && settings.valid();
-    nvs_close(h);
-    if (!ok) settings = {};
-    return ok;
-}
 
 void network(void *, esp_event_base_t base, int32_t id, void *) {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -54,24 +38,7 @@ void network(void *, esp_event_base_t base, int32_t id, void *) {
 }
 
 void connect_wifi() {
-    ESP_ERROR_CHECK(nvs_flash_init());
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    ESP_ERROR_CHECK(esp_netif_create_default_wifi_sta() ? ESP_OK : ESP_ERR_NO_MEM);
-    wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&init));
-    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, network, nullptr));
-    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, network, nullptr));
-    wifi_config_t config{};
-    std::memcpy(config.sta.ssid, settings.ssid, std::strlen(settings.ssid));
-    std::memcpy(config.sta.password, settings.password, std::strlen(settings.password));
-    config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-    config.sta.pmf_cfg.capable = true;
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &config));
-    ESP_ERROR_CHECK(esp_wifi_start());
-    ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
+    start_wifi_station(settings, network);
     esp_sntp_config_t clock = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
     clock.sync_cb = [](timeval *) { timed = true; };
     ESP_ERROR_CHECK(esp_netif_sntp_init(&clock));
@@ -113,7 +80,7 @@ extern "C" void app_main() {
     ESP_ERROR_CHECK(gpio_set_direction(boot, GPIO_MODE_INPUT));
     ESP_ERROR_CHECK(gpio_set_pull_mode(boot, GPIO_PULLUP_ONLY));
     screen::init();
-    const bool configured = load_settings();
+    const bool configured = load_settings(settings, false);
     audio::init(settings.i2s);
     static Session session;
     init_sdk(configured, session.meter);
@@ -149,7 +116,7 @@ extern "C" void app_main() {
                 return esp_wifi_sta_get_rssi(&dbm) == ESP_OK ? dbm : 0;
             });
             screen::present(v);
-            refresh = now + (v.mode == Mode::Check ? 50 : session.running ? 125 : 1000);
+            refresh = now + (v.mode == Mode::Check ? 50 : session.running ? screen::call_refresh_ms : 1000);
             last = v.mode;
         }
         vTaskDelay(pdMS_TO_TICKS(10));

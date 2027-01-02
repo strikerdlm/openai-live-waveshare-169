@@ -7,13 +7,14 @@ struct WifiSignal;
 
 namespace screen {
 constexpr int width = 240, height = 280, gap = 20;
+constexpr unsigned call_refresh_ms = 125;
 using Pixel = uint16_t; // Native RGB565. Swap to MSB-first at the panel boundary.
 constexpr Pixel rgb(unsigned r, unsigned g, unsigned b) {
     return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
 }
 
 enum class Mode { Setup, Demo, Wifi, Clock, Usb, Ready, Starting, Standby, Live,
-                  Muted, Stopping, Ended, Error, Check, Checked };
+                  Muted, Stopping, Ended, Error, Check, Checked, UdpBench };
 struct View {
     Mode mode = Mode::Setup;
     bool wifi = false;

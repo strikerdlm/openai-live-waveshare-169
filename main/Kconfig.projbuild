@@ -1,0 +1,5 @@
+menu "Pocket Live"
+    config POCKET_UDP_BENCH
+        bool "Build the local UDP display benchmark"
+        default n
+endmenu
